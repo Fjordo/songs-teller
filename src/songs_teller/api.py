@@ -5,11 +5,13 @@ Song Teller API Server — Main Flask application.
 
 import argparse
 import logging
-from typing import List, Optional
+import os
+import sys
+from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from flask import Flask
 
-from songs_teller.config import config, load_config
+from songs_teller.config import config, load_config, loaded_dotenv
 from songs_teller.history import DEFAULT_WINDOW_MINUTES, is_enabled, set_enabled
 from songs_teller.language import get_language, resolve_google_voice
 from songs_teller.llm import DEFAULT_GOOGLE_MODEL, DEFAULT_LOCAL_MODEL, DEFAULT_MODE
@@ -23,6 +25,108 @@ logging.basicConfig(
 )
 
 logger = logging.getLogger(__name__)
+
+#: Readable labels for the settings the banner spells out one per line. A key
+#: missing from here is still printed, under its own name: adding one to
+#: config.json must never drop it from the banner by forgetfulness.
+_FIELD_LABELS = {
+    "search_grounding": "Grounding",
+    "thinking_level": "Thinking",
+    "tts_key_path": "TTS key",
+    "llm_api_url": "LLM URL",
+    "tts_api_url": "TTS URL",
+    "tts_options": "TTS options",
+    "save_session": "Save session",
+    "opening_audio_path": "Opening audio",
+    "prompt_file": "Prompt file",
+}
+
+#: Settings the banner already reports above, in its own words.
+_SHOWN_IN_MODE_SECTION = ("llm_model", "voices", "tts_voice", "tts_language_code")
+_SHOWN_AT_TOP_LEVEL = (
+    "mode", "language", "narration_length",
+    "play_audio", "buffer_audio", "memory", "google", "local",
+)
+
+
+def _make_output_encoding_safe() -> None:
+    """Never let the console's encoding be what stops the server.
+
+    The banner opens with an emoji and the commentary carries whatever the
+    model wrote; a Windows console still defaults to cp1252, where either one
+    raises UnicodeEncodeError before the first line is out. The launchers set
+    PYTHONIOENCODING for us, but the API is also started by hand, and dying on
+    the title line is a poor way to find that out. Replacing the odd
+    unprintable character costs a mangled glyph and saves the process.
+
+    Done here rather than in ``create_app``: it is a decision about this
+    process's console, and a host that embeds the app keeps its own streams.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(errors="replace")
+        except (AttributeError, OSError, ValueError):
+            # A stream that cannot be reconfigured — a pipe a test put there,
+            # something that is not a text wrapper — is left as it is.
+            pass
+
+
+def _format_setting(value: Any) -> str:
+    """Render one setting for the banner, nested blocks included."""
+    if isinstance(value, bool):
+        return "ON" if value else "OFF"
+    if value is None:
+        return "(not set)"
+    if isinstance(value, dict):
+        # Kept to one line: the banner has to stay readable, but a key added
+        # inside a nested block still has to show itself.
+        keys = list(value)
+        inner = ", ".join(f"{k}={value[k]}" for k in keys[:3])
+        if len(keys) > 3:
+            inner += f", ... (+{len(keys) - 3})"
+        return "{" + inner + "}"
+    return str(value)
+
+
+def _setting_rows(
+    values: Dict[str, Any], already_shown: Sequence[str]
+) -> List[Tuple[str, str]]:
+    """Every setting the banner has not already said in its own words.
+
+    The keys come from the configuration itself rather than from a list kept
+    here, so a setting added to config.json cannot quietly stay invisible.
+    Today the one that matters is ``search_grounding``: it decides whether a
+    call can succeed at all on the free tier, and it appeared nowhere.
+    """
+    return [
+        (_FIELD_LABELS.get(key, key), _format_setting(values[key]))
+        for key in values
+        if key not in already_shown
+    ]
+
+
+def _credential_rows() -> List[Tuple[str, str]]:
+    """Which key is in play, and which file it came from.
+
+    Only the last four characters are shown: enough to tell two keys apart in a
+    log or a screenshot, worthless to anyone else who reads it. A key that is
+    not the one just written into the .env, or a source that is not the file
+    that was edited, explains a 429 faster than any dashboard.
+    """
+    key = os.environ.get("GOOGLE_AI_STUDIO_API_KEY")
+    return [
+        ("Key", f"...{key[-4:]}" if key else "MISSING"),
+        ("From", loaded_dotenv() or "(no .env: inherited environment only)"),
+    ]
+
+
+def _print_rows(rows: List[Tuple[str, str]]) -> None:
+    """Print the rows in one column, whichever section they came from."""
+    if not rows:
+        return
+    width = max(len(label) for label, _ in rows) + 1
+    for label, value in rows:
+        print(f"  {label + ':':<{width}} {value}")
 
 
 def create_app() -> Flask:
@@ -71,6 +175,7 @@ def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
 
 def main(argv: Optional[List[str]] = None) -> None:
     """Start the Songs Teller API server (console script entry point)."""
+    _make_output_encoding_safe()
     args = parse_args(argv)
     app = create_app()
 
@@ -98,6 +203,10 @@ def main(argv: Optional[List[str]] = None) -> None:
     print(f"  Audio: {'ON' if config.get('play_audio') else 'OFF'} | Buffer: {'ON' if config.get('buffer_audio') else 'OFF'}")
     memory_window = (config.get("memory") or {}).get("window_minutes", DEFAULT_WINDOW_MINUTES)
     print(f"  Memory: {f'ON (last {memory_window} min)' if is_enabled() else 'OFF'}")
+    rows = _credential_rows() if mode == "google" else []
+    rows += _setting_rows(mode_config, _SHOWN_IN_MODE_SECTION)
+    rows += _setting_rows(config, _SHOWN_AT_TOP_LEVEL)
+    _print_rows(rows)
     print(f"\nEndpoints:")
     print("  POST /api/song              - Add a song to current session")
     print("  POST /api/session/reset     - Reset session (process songs)")

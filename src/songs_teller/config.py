@@ -16,6 +16,17 @@ logger = logging.getLogger(__name__)
 # Shared config dict — populated by load_config(), imported by other modules.
 config: Dict[str, Any] = {}
 
+# The .env load_config() actually read. "Which file did the key come from?" is
+# the first question when the API answers 429 or reports no key at all, and the
+# app is started from a launcher, from a shell or from a test, each of which may
+# carry its own. Remembering the answer costs less than guessing it.
+_dotenv_source: Optional[str] = None
+
+
+def loaded_dotenv() -> Optional[str]:
+    """The .env the configuration was read from, or None if none was found."""
+    return _dotenv_source
+
 
 def _project_dotenv() -> Optional[str]:
     """Il ``config/.env`` del progetto, se c'e' da leggere."""
@@ -43,11 +54,14 @@ def load_config() -> Dict[str, Any]:
     # chiave esportata nella shell surclasserebbe in silenzio quella del file,
     # e sostituirla nel .env non avrebbe alcun effetto. Il .env di progetto e'
     # la fonte di verita'.
+    global _dotenv_source
+
     dotenv_path = os.environ.get("DOTENV_PATH") or _project_dotenv()
     if dotenv_path is not None:
         load_dotenv(dotenv_path, override=True)
     else:
         load_dotenv(override=True)
+    _dotenv_source = dotenv_path
     try:
         config_path = get_config_path("config.json")
 
