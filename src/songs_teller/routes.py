@@ -12,14 +12,28 @@ from typing import Any, Dict, List, Optional
 
 from flask import Flask, jsonify, request
 
+from songs_teller import __version__
 from songs_teller.config import config
-from songs_teller.llm import force_unload_model, process_with_llm
+from songs_teller.history import history
+from songs_teller.llm import (
+    DEFAULT_LOCAL_MODEL,
+    DEFAULT_MODE,
+    force_unload_model,
+    process_with_llm,
+)
 from songs_teller.tts import play_and_delete, play_audio
 from songs_teller.utils import get_project_root
 
 logger = logging.getLogger(__name__)
 
 MAX_FIELD_LENGTH = 200  # max characters for artist / title fields
+
+DEFAULT_LOCAL_API_URL = "http://localhost:11434"
+
+# Answered without a key: a client that cannot reach the server and one holding
+# the wrong key are different problems, and telling them apart matters most
+# exactly when the key is what is broken.
+UNAUTHENTICATED_PATHS = frozenset({"/api/health"})
 
 # In-memory storage for current song session
 current_session: Dict[str, Any] = {
@@ -33,6 +47,13 @@ _session_lock = threading.Lock()
 
 # Reference to the most recent LLM thread — used by tests to join before asserting
 _last_llm_thread: Optional[threading.Thread] = None
+
+
+def _clear_session_locked() -> None:
+    """Empty the current set. The caller must already hold ``_session_lock``."""
+    current_session["songs"] = []
+    current_session["started_at"] = None
+    current_session["last_updated"] = None
 
 
 def register_routes(app: Flask) -> None:
@@ -50,6 +71,8 @@ def register_routes(app: Flask) -> None:
         Authentication is only enforced when the API_KEY environment variable
         is set. When it is absent the server operates in open/dev mode.
         """
+        if request.path in UNAUTHENTICATED_PATHS:
+            return
         expected = os.environ.get("API_KEY")
         if not expected:
             return  # dev mode — no auth required
@@ -57,10 +80,15 @@ def register_routes(app: Flask) -> None:
         if not provided or provided != expected:
             return jsonify({"error": "Unauthorized"}), 401
 
-    @app.route("/api/song", methods=["POST"])
+    @app.route("/api/health", methods=["GET"])
+    def health():
+        """Liveness probe. Cheap on purpose: it touches neither the LLM nor disk."""
+        return jsonify({"status": "ok", "version": __version__}), 200
+
+    @app.route("/api/session/songs", methods=["POST"])
     def add_song():
         """
-        Add a song to the current session.
+        Add a song to the current set.
 
         Expected JSON body:
         {
@@ -126,66 +154,9 @@ def register_routes(app: Flask) -> None:
             logger.error("Error in add_song: %s", e)
             return jsonify({"error": "Internal server error"}), 500
 
-    @app.route("/api/session/reset", methods=["POST"])
-    def reset_session():
-        """
-        Reset the current session and optionally process the songs.
-
-        Optional JSON body:
-        {
-            "process": true,
-            "play_opening_audio": false
-        }
-        """
-        global _last_llm_thread
-        try:
-            data = request.get_json() or {}
-            should_process = data.get("process", True)
-            play_opening_audio = data.get("play_opening_audio", False)
-
-            with _session_lock:
-                songs_snapshot = current_session["songs"].copy()
-
-            song_count = len(songs_snapshot)
-
-            if should_process and song_count > 0:
-                logger.info("Closing session with %d songs", song_count)
-
-                if config.get("save_session", False):
-                    _save_session_to_file(songs_snapshot)
-
-                _handle_buffered_audio()
-
-                if play_opening_audio:
-                    threading.Thread(target=_play_opening_audio, daemon=True).start()
-
-                _last_llm_thread = threading.Thread(
-                    target=process_with_llm, args=(songs_snapshot,), daemon=True
-                )
-                _last_llm_thread.start()
-
-            with _session_lock:
-                current_session["songs"] = []
-                current_session["started_at"] = None
-                current_session["last_updated"] = None
-
-            logger.info("Session reset (processed %d songs)", song_count)
-
-            return jsonify(
-                {
-                    "status": "success",
-                    "message": "Session reset",
-                    "songs_processed": song_count,
-                }
-            ), 200
-
-        except Exception as e:
-            logger.error("Error in reset_session: %s", e)
-            return jsonify({"error": "Internal server error"}), 500
-
-    @app.route("/api/session/status", methods=["GET"])
-    def get_status():
-        """Get current session status."""
+    @app.route("/api/session", methods=["GET"])
+    def get_session():
+        """Return the set being built right now."""
         with _session_lock:
             snapshot = {
                 "song_count": len(current_session["songs"]),
@@ -195,22 +166,145 @@ def register_routes(app: Flask) -> None:
             }
         return jsonify(snapshot), 200
 
-    @app.route("/api/llm/context/reset", methods=["POST"])
-    def reset_llm_context():
-        """Forces Ollama to unload the model, clearing context."""
-        try:
-            local_config = config.get("local", {})
-            base_url = local_config.get("llm_api_url", "http://localhost:11434")
-            model = local_config.get("llm_model", "llama3.1")
+    @app.route("/api/session/comment", methods=["POST"])
+    def comment_session():
+        """
+        Close the current set and have it commented.
 
-            if force_unload_model(base_url, model):
-                logger.info("LLM context reset successful.")
-                return jsonify({"status": "success", "message": "LLM context reset"}), 200
-            else:
-                return jsonify({"status": "error", "message": "Failed to reset context"}), 500
+        The songs are snapshotted and the set emptied under one lock, so a
+        track arriving mid-call joins the next set instead of vanishing. The
+        response returns before the LLM and TTS have done anything: the
+        commentary is produced on a background thread.
+
+        Optional JSON body:
+        {
+            "play_opening_audio": false
+        }
+        """
+        global _last_llm_thread
+        try:
+            data = request.get_json(silent=True) or {}
+            play_opening_audio = data.get("play_opening_audio", False)
+
+            with _session_lock:
+                songs_snapshot = current_session["songs"].copy()
+                _clear_session_locked()
+
+            song_count = len(songs_snapshot)
+
+            if song_count == 0:
+                logger.info("Nothing to comment: the set was empty")
+                return jsonify(
+                    {
+                        "status": "success",
+                        "message": "Nothing to comment",
+                        "songs_commented": 0,
+                    }
+                ), 200
+
+            logger.info("Closing set with %d songs", song_count)
+
+            if config.get("save_session", False):
+                _save_session_to_file(songs_snapshot)
+
+            _handle_buffered_audio()
+
+            if play_opening_audio:
+                threading.Thread(target=_play_opening_audio, daemon=True).start()
+
+            _last_llm_thread = threading.Thread(
+                target=process_with_llm, args=(songs_snapshot,), daemon=True
+            )
+            _last_llm_thread.start()
+
+            return jsonify(
+                {
+                    "status": "success",
+                    "message": "Set closed, commentary in progress",
+                    "songs_commented": song_count,
+                }
+            ), 200
 
         except Exception as e:
-            logger.error("Error resetting LLM context: %s", e)
+            logger.error("Error in comment_session: %s", e)
+            return jsonify({"error": "Internal server error"}), 500
+
+    @app.route("/api/session", methods=["DELETE"])
+    def discard_session():
+        """
+        Throw the current set away without commenting it.
+
+        This is what ``POST /api/session/reset`` used to do with
+        ``process: false`` — a different operation all along, not a mode of
+        closing the set.
+        """
+        try:
+            with _session_lock:
+                song_count = len(current_session["songs"])
+                _clear_session_locked()
+
+            logger.info("Set discarded (%d songs)", song_count)
+            return jsonify(
+                {
+                    "status": "success",
+                    "message": "Set discarded",
+                    "songs_discarded": song_count,
+                }
+            ), 200
+
+        except Exception as e:
+            logger.error("Error in discard_session: %s", e)
+            return jsonify({"error": "Internal server error"}), 500
+
+    @app.route("/api/history", methods=["DELETE"])
+    def forget_history():
+        """
+        Forget the earlier sets of the night, on disk as well.
+
+        This is the context the LLM actually carries: the rolling window that
+        reaches the prompt as ``{recent_context}``. Unloading a model never
+        cleared it, because the model never held it.
+        """
+        try:
+            history.clear()
+            logger.info("Session history cleared")
+            return jsonify({"status": "success", "message": "History cleared"}), 200
+
+        except Exception as e:
+            logger.error("Error clearing history: %s", e)
+            return jsonify({"status": "error", "message": "Internal server error"}), 500
+
+    @app.route("/api/llm/unload", methods=["POST"])
+    def unload_llm():
+        """
+        Free the local model from VRAM.
+
+        Only ``local`` mode has a model to unload — in ``google`` mode the LLM
+        is somebody else's server. That case answers 409 instead of reaching
+        for localhost and reporting the connection refused as a server error.
+        """
+        mode = config.get("mode", DEFAULT_MODE)
+        if mode != "local":
+            return jsonify(
+                {
+                    "status": "error",
+                    "message": f"No local model to unload in '{mode}' mode",
+                }
+            ), 409
+
+        try:
+            local_config = config.get("local", {})
+            base_url = local_config.get("llm_api_url", DEFAULT_LOCAL_API_URL)
+            model = local_config.get("llm_model", DEFAULT_LOCAL_MODEL)
+
+            if force_unload_model(base_url, model):
+                logger.info("Local model unloaded")
+                return jsonify({"status": "success", "message": "Model unloaded"}), 200
+
+            return jsonify({"status": "error", "message": "Failed to unload model"}), 502
+
+        except Exception as e:
+            logger.error("Error unloading model: %s", e)
             return jsonify({"status": "error", "message": "Internal server error"}), 500
 
 

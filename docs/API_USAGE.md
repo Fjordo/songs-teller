@@ -40,11 +40,42 @@ X-Api-Key: your-secret-key
 Requests missing or carrying an incorrect key receive **401 Unauthorized**.
 When `API_KEY` is not set the server operates in open/dev mode with no auth.
 
+`GET /api/health` is the one exception: it answers without a key, so a probe can
+tell a server that is down from one that is up and refusing the key.
+
 ## API Endpoints
 
-### POST /api/song
+| Method   | Path                   | Purpose                                  |
+| -------- | ---------------------- | ---------------------------------------- |
+| `GET`    | `/api/health`          | Liveness — no API key required           |
+| `POST`   | `/api/session/songs`   | Add a song to the current set            |
+| `GET`    | `/api/session`         | Current set status                       |
+| `POST`   | `/api/session/comment` | Close the set and have it commented      |
+| `DELETE` | `/api/session`         | Discard the set without commenting       |
+| `DELETE` | `/api/history`         | Forget the earlier sets of the night     |
+| `POST`   | `/api/llm/unload`      | Free the local model from VRAM           |
 
-Add a song to the current session.
+---
+
+### GET /api/health
+
+Liveness probe. Touches neither the LLM nor the disk, and is answered whether or
+not `API_KEY` is set.
+
+**Response:**
+
+```json
+{
+  "status": "ok",
+  "version": "2.0.0"
+}
+```
+
+---
+
+### POST /api/session/songs
+
+Add a song to the current set.
 
 **Request headers (when `API_KEY` is set):**
 
@@ -85,36 +116,9 @@ Both fields are required and must not exceed **200 characters**.
 
 ---
 
-### POST /api/session/reset
+### GET /api/session
 
-Reset the current session. When `process` is `true` (the default) the server
-snapshots the song list, resets the session immediately (returning **200**),
-then processes the songs via LLM and TTS **asynchronously** in the background.
-
-**Request body (all fields optional):**
-
-```json
-{
-  "process": true,
-  "play_opening_audio": false
-}
-```
-
-**Response:**
-
-```json
-{
-  "status": "success",
-  "message": "Session reset",
-  "songs_processed": 3
-}
-```
-
----
-
-### GET /api/session/status
-
-Get current session status.
+Return the set being built right now.
 
 **Response:**
 
@@ -135,17 +139,88 @@ Get current session status.
 
 ---
 
-### POST /api/llm/context/reset
+### POST /api/session/comment
 
-Force-unload the local Ollama model to free VRAM and clear its context.
-Only relevant when `mode` is `"local"` in `config.json`.
+Close the current set and have it commented. The songs are snapshotted and the
+set emptied under one lock — a track arriving mid-call joins the next set
+instead of vanishing — and the response returns **200** straight away: the LLM
+and TTS run **asynchronously** in the background.
+
+**Request body (optional; the body itself may be omitted):**
+
+```json
+{
+  "play_opening_audio": false
+}
+```
 
 **Response:**
 
 ```json
 {
   "status": "success",
-  "message": "LLM context reset"
+  "message": "Set closed, commentary in progress",
+  "songs_commented": 3
+}
+```
+
+An empty set answers 200 with `"songs_commented": 0` and reaches no LLM.
+
+---
+
+### DELETE /api/session
+
+Throw the current set away without commenting it. This is what
+`POST /api/session/reset` used to do with `"process": false`.
+
+**Response:**
+
+```json
+{
+  "status": "success",
+  "message": "Set discarded",
+  "songs_discarded": 3
+}
+```
+
+---
+
+### DELETE /api/history
+
+Forget the earlier sets of the night, on disk as well.
+
+This is the context the LLM actually carries: the rolling window of recent
+sessions that reaches the prompt as `{recent_context}`, persisted to
+`data/history.json`. Its size is `memory.window_minutes` in `config.json`.
+
+**Response:**
+
+```json
+{
+  "status": "success",
+  "message": "History cleared"
+}
+```
+
+---
+
+### POST /api/llm/unload
+
+Free the local model from VRAM (Ollama `keep_alive: 0`).
+
+Only `"local"` mode has a model to unload — in `"google"` mode the LLM is a
+remote service — so any other mode answers **409** rather than reaching for
+localhost. An Ollama that cannot be reached answers **502**.
+
+Note that this frees memory; it clears no context. The context lives in the
+history window above, and unloading the model never touched it.
+
+**Response:**
+
+```json
+{
+  "status": "success",
+  "message": "Model unloaded"
 }
 ```
 

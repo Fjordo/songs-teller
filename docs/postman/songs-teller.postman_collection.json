@@ -7,7 +7,29 @@
   },
   "item": [
     {
-      "name": "song",
+      "name": "health",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}:{{port}}/api/health",
+          "host": [
+            "{{base_url}}"
+          ],
+          "port": "{{port}}",
+          "path": [
+            "api",
+            "health"
+          ]
+        },
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "session/songs",
       "request": {
         "method": "POST",
         "header": [],
@@ -21,27 +43,47 @@
           }
         },
         "url": {
-          "raw": "{{base_url}}:{{port}}/api/song",
+          "raw": "{{base_url}}:{{port}}/api/session/songs",
           "host": [
             "{{base_url}}"
           ],
           "port": "{{port}}",
           "path": [
             "api",
-            "song"
+            "session",
+            "songs"
           ]
         }
       },
       "response": []
     },
     {
-      "name": "session/reset",
+      "name": "session (status)",
+      "request": {
+        "method": "GET",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}:{{port}}/api/session",
+          "host": [
+            "{{base_url}}"
+          ],
+          "port": "{{port}}",
+          "path": [
+            "api",
+            "session"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "session/comment",
       "request": {
         "method": "POST",
         "header": [],
         "body": {
           "mode": "raw",
-          "raw": "{\r\n  \"process\": true,\r\n  \"play_opening_audio\": true\r\n}",
+          "raw": "{\r\n  \"play_opening_audio\": true\r\n}",
           "options": {
             "raw": {
               "language": "json"
@@ -49,7 +91,7 @@
           }
         },
         "url": {
-          "raw": "{{base_url}}:{{port}}/api/session/reset",
+          "raw": "{{base_url}}:{{port}}/api/session/comment",
           "host": [
             "{{base_url}}"
           ],
@@ -57,30 +99,65 @@
           "path": [
             "api",
             "session",
-            "reset"
+            "comment"
           ]
         }
       },
       "response": []
     },
     {
-      "name": "session/status",
+      "name": "session (discard)",
       "request": {
-        "auth": {
-          "type": "noauth"
-        },
-        "method": "GET",
+        "method": "DELETE",
         "header": [],
         "url": {
-          "raw": "{{base_url}}:{{port}}/api/session/status",
+          "raw": "{{base_url}}:{{port}}/api/session",
           "host": [
             "{{base_url}}"
           ],
           "port": "{{port}}",
           "path": [
             "api",
-            "session",
-            "status"
+            "session"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "history (forget)",
+      "request": {
+        "method": "DELETE",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}:{{port}}/api/history",
+          "host": [
+            "{{base_url}}"
+          ],
+          "port": "{{port}}",
+          "path": [
+            "api",
+            "history"
+          ]
+        }
+      },
+      "response": []
+    },
+    {
+      "name": "llm/unload",
+      "request": {
+        "method": "POST",
+        "header": [],
+        "url": {
+          "raw": "{{base_url}}:{{port}}/api/llm/unload",
+          "host": [
+            "{{base_url}}"
+          ],
+          "port": "{{port}}",
+          "path": [
+            "api",
+            "llm",
+            "unload"
           ]
         }
       },

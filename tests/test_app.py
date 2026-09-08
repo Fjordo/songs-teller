@@ -24,10 +24,12 @@ class TestCreateApp:
         app = create_app()
         # Check that routes are registered
         rules = [str(rule) for rule in app.url_map.iter_rules()]
-        assert "/api/song" in rules
-        assert "/api/session/reset" in rules
-        assert "/api/session/status" in rules
-        assert "/api/llm/context/reset" in rules
+        assert "/api/health" in rules
+        assert "/api/session/songs" in rules
+        assert "/api/session" in rules
+        assert "/api/session/comment" in rules
+        assert "/api/history" in rules
+        assert "/api/llm/unload" in rules
 
     def test_create_app_config_loaded(self):
         """Test that configuration is loaded when app is created."""

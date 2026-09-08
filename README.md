@@ -248,18 +248,27 @@ The server starts on `http://localhost:5000`.
 See [docs/API_USAGE.md](docs/API_USAGE.md) for the full reference including authentication headers.
 
 ```powershell
+# Is the server up? (answers even when API_KEY is set)
+Invoke-RestMethod -Uri "http://localhost:5000/api/health"
+
 # Add a song
-Invoke-RestMethod -Method Post -Uri "http://localhost:5000/api/song" `
+Invoke-RestMethod -Method Post -Uri "http://localhost:5000/api/session/songs" `
   -Body (@{artist="Pink Floyd"; title="Time"} | ConvertTo-Json) `
   -ContentType "application/json"
 
-# Reset session and trigger AI commentary (returns immediately)
-Invoke-RestMethod -Method Post -Uri "http://localhost:5000/api/session/reset" `
-  -Body (@{process=$true; play_opening_audio=$true} | ConvertTo-Json) `
+# Check the set being built
+Invoke-RestMethod -Uri "http://localhost:5000/api/session"
+
+# Close the set and trigger AI commentary (returns immediately)
+Invoke-RestMethod -Method Post -Uri "http://localhost:5000/api/session/comment" `
+  -Body (@{play_opening_audio=$true} | ConvertTo-Json) `
   -ContentType "application/json"
 
-# Check session state
-Invoke-RestMethod -Uri "http://localhost:5000/api/session/status"
+# Throw the set away instead, without commenting it
+Invoke-RestMethod -Method Delete -Uri "http://localhost:5000/api/session"
+
+# Forget the earlier sets of the night
+Invoke-RestMethod -Method Delete -Uri "http://localhost:5000/api/history"
 ```
 
 ### Authentication

@@ -208,10 +208,16 @@ def main(argv: Optional[List[str]] = None) -> None:
     rows += _setting_rows(config, _SHOWN_AT_TOP_LEVEL)
     _print_rows(rows)
     print(f"\nEndpoints:")
-    print("  POST /api/song              - Add a song to current session")
-    print("  POST /api/session/reset     - Reset session (process songs)")
-    print("  GET  /api/session/status    - Get current session status")
-    print("  POST /api/llm/context/reset - Unload Ollama model (local mode)")
+    print("  GET    /api/health           - Liveness (no API key required)")
+    print("  POST   /api/session/songs    - Add a song to the current set")
+    print("  GET    /api/session          - Current set status")
+    print("  POST   /api/session/comment  - Close the set and comment it")
+    print("  DELETE /api/session          - Discard the set without commenting")
+    print("  DELETE /api/history          - Forget the earlier sets of the night")
+    if mode == "local":
+        print(f"  POST   /api/llm/unload       - Free {mode_config.get('llm_model', DEFAULT_LOCAL_MODEL)} from VRAM")
+    else:
+        print(f"  POST   /api/llm/unload       - Local mode only (409 in {mode} mode)")
     print(f"\nServer starting on http://localhost:5000")
     print("=" * 60 + "\n")
 
