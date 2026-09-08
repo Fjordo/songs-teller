@@ -1,0 +1,37 @@
+{
+  "_comment": [
+    "Pronunciation lexicon for band and artist names an Italian voice would otherwise mangle.",
+    "mode 'respell': the phrase is replaced in the text with an Italian phonetic respelling.",
+    "  Works with every voice and locale, because the engine only ever sees ordinary text.",
+    "mode 'ipa': the phrase is sent to Google as a custom pronunciation in IPA.",
+    "  More precise, but Google documents custom pronunciations as rolling out from en-US,",
+    "  and the local Chatterbox backend ignores them entirely. On rejection the request",
+    "  falls back to plain text automatically.",
+    "mode 'off': the lexicon is loaded but not applied.",
+    "",
+    "The respellings below are a starting point: check them by ear with your voice and",
+    "adjust. Accented vowels (e, a, o) mark the stressed syllable.",
+    "",
+    "'language' is the language these respellings are written for. They are skipped when",
+    "a different language is active, since the spelling would be read by the wrong rules."
+  ],
+  "language": "it",
+  "mode": "respell",
+  "entries": {
+    "Radiohead": { "respell": "Reidio Hed", "ipa": "ˈreɪdioʊhɛd" },
+    "Depeche Mode": { "respell": "Depèsh Mòud", "ipa": "dəˈpɛʃ moʊd" },
+    "Beatles": { "respell": "Bìtols", "ipa": "ˈbiːtəlz" },
+    "Foo Fighters": { "respell": "Fu Fàiters", "ipa": "fuː ˈfaɪtərz" },
+    "Guns N' Roses": { "respell": "Gans en Ròusiz", "ipa": "ɡʌnz ən ˈroʊzɪz" },
+    "David Bowie": { "respell": "Dèivid Bòui", "ipa": "ˈdeɪvɪd ˈboʊi" },
+    "Bruce Springsteen": { "respell": "Brus Springstìn", "ipa": "bruːs ˈsprɪŋstiːn" },
+    "Queen": { "respell": "Cuìn", "ipa": "kwiːn" },
+    "Pink Floyd": { "respell": "Pink Flòid", "ipa": "pɪŋk flɔɪd" },
+    "Joy Division": { "respell": "Gioi Divìgion", "ipa": "dʒɔɪ dɪˈvɪʒən" },
+    "Massive Attack": { "respell": "Mèssiv Attàc", "ipa": "ˈmæsɪv əˈtæk" },
+    "Daft Punk": { "respell": "Daft Pank", "ipa": "dæft pʌŋk" },
+    "New Order": { "respell": "Niù Òrder", "ipa": "njuː ˈɔːrdər" },
+    "The Cure": { "respell": "i Kiùr", "ipa": "ðə kjʊr" },
+    "Björk": { "respell": "Biòrk", "ipa": "bjœrk" }
+  }
+}

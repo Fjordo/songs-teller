@@ -43,6 +43,7 @@ config/*.json
 !config/config.json
 !config/.env.example
 songs-teller-*.json
+!pronunciations.json
 google_cloud_tts_key.json
 
 # Audio files (generated/temporary — keep assets tracked separately)
