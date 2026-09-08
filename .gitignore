@@ -57,3 +57,6 @@ playing_commentary.*
 # Session files
 song_session_*.json
 data/sessions/*.json
+
+# Rolling memory of the night — runtime state, not source
+data/history.json

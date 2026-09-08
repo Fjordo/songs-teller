@@ -18,6 +18,10 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_PROMPT_TEMPLATE = "Analyze these songs:\n{songs_list}"
 
+# Where the memory of the earlier sets lands in the template. It collapses to
+# nothing on the first session of the night.
+CONTEXT_PLACEHOLDER = "{recent_context}"
+
 # How long the narration should run. Word budgets assume a speaking rate of
 # roughly 2.5 words per second, which is what the HD voices deliver at
 # speaking_rate 1.0. The token caps bound generation time — the wait between
@@ -26,6 +30,10 @@ NARRATION_LENGTHS = {
     "short": {"seconds": 15, "max_words": 40, "max_output_tokens": 300},
     "medium": {"seconds": 30, "max_words": 80, "max_output_tokens": 500},
     "long": {"seconds": 45, "max_words": 120, "max_output_tokens": 700},
+    # Room for a monologue with a real arc rather than a recap. The token cap
+    # leaves headroom above the word budget because grounded answers spend
+    # part of it on search before they start writing.
+    "extended": {"seconds": 100, "max_words": 250, "max_output_tokens": 1600},
 }
 DEFAULT_NARRATION_LENGTH = "medium"
 
@@ -94,6 +102,7 @@ def build_prompt(
     songs: List[Dict[str, str]],
     narration: Optional[Dict[str, int]] = None,
     prompt_file: Optional[str] = None,
+    recent_context: str = "",
 ) -> str:
     """
     Render the prompt for a session.
@@ -102,12 +111,24 @@ def build_prompt(
         songs: The songs played in the session
         narration: Length budget, or None to resolve it from configuration
         prompt_file: Prompt override, or None to follow the language
+        recent_context: The memory block from ``history``, or "" for the first
+            session of the night
 
     Returns:
         The prompt to send to the LLM
     """
     narration = narration or resolve_narration_length()
     prompt = load_prompt_template(prompt_file)
+
+    if recent_context and CONTEXT_PLACEHOLDER not in prompt:
+        # A custom prompt that predates session memory would silently drop it.
+        logger.warning(
+            "Prompt template has no %s placeholder — the speaker will not hear "
+            "about the previous sets.",
+            CONTEXT_PLACEHOLDER,
+        )
+
+    prompt = prompt.replace(CONTEXT_PLACEHOLDER, recent_context)
     prompt = prompt.replace("{songs_list}", format_song_list(songs))
     prompt = prompt.replace("{target_seconds}", str(narration["seconds"]))
     return prompt.replace("{max_words}", str(narration["max_words"]))

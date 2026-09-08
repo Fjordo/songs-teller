@@ -9,7 +9,9 @@
 - **AI commentary** — generates radio DJ-style narration using Google Gemini or local Ollama
 - **Text-to-Speech** — synthesises audio via Google Cloud TTS or a Chatterbox-compatible service
 - **Italian or English** — one `language` setting picks the prompt, the voice and the text rules
-- **Narration length** — `short` (~15 s), `medium` (~30 s) or `long` (~45 s), which also bounds generation time
+- **Narration length** — `short` (~15 s), `medium` (~30 s), `long` (~45 s) or `extended` (~100 s, 250 words), which also bounds generation time
+- **Session memory** — the speaker remembers the last half hour of sets, calls back to them and does not tell the same anecdote twice
+- **Grounded facts** — Gemini checks dates, anniversaries and news with Google Search before putting them on air
 - **Speech-ready text** — markdown, emoji and abbreviations are stripped or expanded before synthesis
 - **Pronunciation lexicon** — teach the voice how to say "Radiohead" instead of reading it letter by letter
 - **Async processing** — session resets return immediately; LLM + TTS run in the background
@@ -42,6 +44,7 @@ songs-teller/
 │   ├── pronunciations.json      # pronunciation lexicon for artist names
 │   └── .env.example             # environment variables template
 ├── data/
+│   ├── history.json             # rolling memory of the night (gitignored)
 │   └── sessions/                # saved session JSON files (gitignored)
 ├── docs/
 │   ├── API_USAGE.md
@@ -58,6 +61,7 @@ songs-teller/
 │       ├── config.py            # configuration loader
 │       ├── language.py          # language profiles → prompt file, voice, locale
 │       ├── narration.py         # prompt building and length budgets
+│       ├── history.py           # rolling memory of the recent sets
 │       ├── text_prep.py         # track cleanup, TTS sanitization, pronunciations
 │       ├── llm.py               # LLM provider dispatch (Google / Ollama)
 │       ├── tts.py               # TTS integration (Google / Chatterbox)
@@ -129,9 +133,10 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 {
     "mode": "google",
     "language": "it",
-    "narration_length": "medium",
+    "narration_length": "extended",
     "google": {
         "llm_model": "gemini-3.5-flash",
+        "search_grounding": true,
         "tts_key_path": "your-service-account.json",
         "voices": {
             "it": { "tts_voice": "it-IT-Chirp3-HD-Charon", "tts_language_code": "it-IT" },
@@ -148,6 +153,12 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
         "llm_model": "llama3.1",
         "tts_api_url": "http://localhost:4123/v1/audio/speech"
     },
+    "memory": {
+        "enabled": true,
+        "window_minutes": 30,
+        "max_sessions": 4,
+        "persist": true
+    },
     "play_audio": true,
     "save_session": false,
     "buffer_audio": false,
@@ -158,13 +169,35 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 | Key | Description |
 | --- | ----------- |
 | `language` | `it` or `en`. Picks the prompt file, the Google voice and the abbreviation rules. |
-| `narration_length` | `short` (~15 s, 40 words), `medium` (~30 s, 80 words) or `long` (~45 s, 120 words). Also caps the model's output tokens, so a shorter setting means a shorter wait between sets. |
+| `narration_length` | `short` (~15 s, 40 words), `medium` (~30 s, 80 words), `long` (~45 s, 120 words) or `extended` (~100 s, 250 words). Also caps the model's output tokens, so a shorter setting means a shorter wait between sets. |
+| `google.search_grounding` | `true` (default) lets the model check its facts with Google Search. See the note below. |
+| `memory.enabled` | `true` (default) gives the speaker the earlier sets of the night. `--no-memory` overrides it at startup. |
+| `memory.window_minutes` | How far back the speaker remembers (default `30`). Older sets drop out. |
+| `memory.max_sessions` | How many of those sets reach the prompt (default `4`). |
+| `memory.persist` | `true` (default) mirrors the window to `data/history.json`, so a restart mid-evening does not wipe it. |
 | `google.thinking_level` | `minimal` (default), `low`, `medium` or `high`. See the note below. |
 | `google.voices.<lang>` | The voice and locale used for that language. Omit it to take the built-in default from `language.py`. |
 | `google.tts_options` | Passed to Google TTS. `speaking_rate` (0.25–2.0) and `volume_gain_db` are the useful knobs; `pitch` is dropped for Chirp 3 HD voices, which do not support it. |
 | `prompt_file` | Optional. Overrides the language's prompt, for a custom persona. |
 
 > **Reasoning models and `thinking_level`.** Some models reason before answering, and a narration-sized token budget is small enough that they can spend all of it thinking and return nothing at all — an empty commentary and a silent session. `gemma-4-31b-it` does exactly this: 497 reasoning tokens, `finish_reason: MAX_TOKENS`, no answer. `thinking_level: "minimal"` keeps the model on the answer, which is also what you want for latency, since the wait between sets is the part a DJ actually feels. Note that `gemma-4-31b-it` rejects the older `thinking_budget` parameter outright (`400 INVALID_ARGUMENT`); `thinking_level` is the one it accepts. Models that support neither are retried automatically without the setting.
+
+> **Grounding and invented facts.** Asking for "actual news about the tracks" from a model's training data is asking for plausible inventions: a tour that was never announced, an anniversary off by a year. With `search_grounding` the Gemini 3.x models check names, dates and news against Google Search before writing, which is what makes the anniversaries and live dates in the commentary worth putting on air. It is free on the AI Studio tier (5,000 grounded requests a month) and costs a fraction of a second. Open models served through the same API — `gemma-4-31b-it` — do not support it: the call is retried ungrounded and logs a warning rather than failing, and the commentary falls back to training data only.
+
+### Session memory
+
+The speaker is no longer stateless. Each closed session is recorded — its songs and the commentary that was actually spoken — into a rolling window of the last `window_minutes`, and the next prompt carries it as context. That buys three things: it can call back to an earlier track ("dopo il pezzo dei Radiohead di poco fa..."), it can notice the set changing direction, and it is told in as many words not to repeat an anecdote it has already told tonight.
+
+The window lives in memory and is mirrored to `data/history.json`, so restarting the server mid-evening does not cost the speaker the last half hour. Nothing older than the window is kept, so last night's sets never resurface.
+
+To comment every set on its own, turn the memory off — either in `config.json` (`memory.enabled`) or, for one night only, on the command line:
+
+```bash
+songs-teller --no-memory   # every set stands alone
+songs-teller --memory      # the default, stated explicitly
+```
+
+The startup banner shows which one is in force.
 
 #### 3. Google Cloud credentials (Google mode only)
 
@@ -199,6 +232,9 @@ A lexicon that declares a `language` is skipped when another one is active — a
 ```bash
 # Recommended — uses the installed console script
 songs-teller
+
+# Without the memory of the earlier sets
+songs-teller --no-memory
 
 # Alternative — run as a Python module
 python -m songs_teller.api
@@ -264,7 +300,7 @@ Measured over several runs on the same two songs and a `medium` budget:
 | `gemini-3.1-flash-lite` | 2.1–3.3 s | 80–82 | has dropped apostrophes in Italian ("c era", "un icona") |
 | `gemini-3.5-flash` | 2.7–3.2 s | 77–80 | real anecdotes, correct Italian — the current default |
 | `gemini-3.5-flash-lite` | 2.5–2.8 s | 83–85 | content quality varies run to run |
-| `gemma-4-31b-it` | 15–43 s | 74–77 | reasoning model, generic, no search grounding |
+| `gemma-4-31b-it` | 15–43 s | 74–77 | reasoning model, generic, no search grounding — the call degrades to ungrounded |
 
 Latency is worth sampling more than once: the Flash models land within a few tenths of a second of each other every time, while `gemma-4-31b-it` has ranged from 15 s to 43 s across runs and returned a `500` on three separate occasions. Content quality varies between runs too, so read the narrations, not just the table.
 

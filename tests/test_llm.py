@@ -122,7 +122,7 @@ class TestLLMGoogle:
         mock_llm_instance.invoke.return_value = mock_response
         mock_chat_class.return_value = mock_llm_instance
 
-        result = llm._llm_google("gemini-2.0-flash", "Test prompt")
+        result = llm._llm_google("gemini-2.0-flash", "Test prompt", search_grounding=False)
 
         assert result == "Test response"
         mock_chat_class.assert_called_once()
@@ -307,7 +307,7 @@ class TestThinkingLevel:
             content="Test response"
         )
 
-        llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal")
+        llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal", False)
 
         assert mock_chat_class.call_args[1]["thinking_level"] == "minimal"
         assert mock_chat_class.call_args[1]["max_output_tokens"] == 500
@@ -320,7 +320,7 @@ class TestThinkingLevel:
             content="Test response"
         )
 
-        llm._llm_google("gemini-2.0-flash", "Test prompt", 500, None)
+        llm._llm_google("gemini-2.0-flash", "Test prompt", 500, None, False)
 
         assert "thinking_level" not in mock_chat_class.call_args[1]
 
@@ -341,7 +341,7 @@ class TestThinkingLevel:
 
         mock_chat_class.side_effect = [failing_client, ok_client]
 
-        result = llm._llm_google("some-model", "Test prompt", 500, "minimal")
+        result = llm._llm_google("some-model", "Test prompt", 500, "minimal", False)
 
         assert result == "Test response"
         assert mock_chat_class.call_count == 2
@@ -356,7 +356,7 @@ class TestThinkingLevel:
         mock_chat_class.return_value.invoke.side_effect = ValueError("boom")
 
         with pytest.raises(ValueError):
-            llm._llm_google("some-model", "Test prompt", 500, None)
+            llm._llm_google("some-model", "Test prompt", 500, None, False)
 
 
 class TestEmptyResponseDiagnostics:
@@ -373,7 +373,7 @@ class TestEmptyResponseDiagnostics:
         mock_chat_class.return_value.invoke.return_value = response
 
         with caplog.at_level("ERROR"):
-            result = llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal")
+            result = llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal", False)
 
         assert result == ""
         assert "reasoning" in caplog.text
@@ -395,7 +395,7 @@ class TestThinkingRetryScope:
         )
 
         with pytest.raises(RuntimeError):
-            llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal")
+            llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal", False)
 
         assert mock_chat_class.call_count == 1
 
@@ -411,3 +411,141 @@ class TestThinkingRetryScope:
     )
     def test_error_classification(self, message, expected):
         assert llm._is_unsupported_parameter_error(Exception(message)) is expected
+
+
+class TestSearchGrounding:
+    """Grounding is what keeps the "actual news" out of invention territory."""
+
+    @patch("songs_teller.llm.os.environ.get")
+    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
+    def test_search_tool_is_passed_by_default(self, mock_chat_class, mock_env_get):
+        mock_env_get.return_value = "test_api_key"
+        mock_chat_class.return_value.invoke.return_value = MagicMock(content="Ok")
+
+        llm._llm_google("gemini-3.5-flash", "Test prompt", 500, "minimal")
+
+        _, kwargs = mock_chat_class.return_value.invoke.call_args
+        assert kwargs["tools"] == [llm.GOOGLE_SEARCH_TOOL]
+
+    @patch("songs_teller.llm.os.environ.get")
+    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
+    def test_no_tool_when_grounding_is_off(self, mock_chat_class, mock_env_get):
+        mock_env_get.return_value = "test_api_key"
+        mock_chat_class.return_value.invoke.return_value = MagicMock(content="Ok")
+
+        llm._llm_google("gemini-3.5-flash", "Test prompt", 500, "minimal", False)
+
+        _, kwargs = mock_chat_class.return_value.invoke.call_args
+        assert "tools" not in kwargs
+
+    @patch("songs_teller.llm.os.environ.get")
+    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
+    def test_a_model_without_grounding_still_speaks(self, mock_chat_class, mock_env_get):
+        """Gemma does not support the search tool — it must not go silent over it."""
+        mock_env_get.return_value = "test_api_key"
+        client = MagicMock()
+        client.invoke.side_effect = [
+            ValueError("400 INVALID_ARGUMENT: Search Grounding is not supported."),
+            MagicMock(content="Test response"),
+        ]
+        mock_chat_class.return_value = client
+
+        result = llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal")
+
+        assert result == "Test response"
+        assert "tools" not in client.invoke.call_args[1]
+
+    @patch("songs_teller.llm.os.environ.get")
+    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
+    def test_grounding_is_dropped_before_thinking(self, mock_chat_class, mock_env_get):
+        """An ungrounded answer beats a silent one; a mute model beats neither."""
+        mock_env_get.return_value = "test_api_key"
+        client = MagicMock()
+        client.invoke.side_effect = [
+            ValueError("400 INVALID_ARGUMENT: tool not supported"),
+            ValueError("400 INVALID_ARGUMENT: Thinking is not supported"),
+            MagicMock(content="Test response"),
+        ]
+        mock_chat_class.return_value = client
+
+        result = llm._llm_google("some-model", "Test prompt", 500, "minimal")
+
+        assert result == "Test response"
+        assert "thinking_level" not in mock_chat_class.call_args[1]
+
+    @patch("songs_teller.llm.os.environ.get")
+    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
+    def test_nothing_left_to_drop_propagates(self, mock_chat_class, mock_env_get):
+        mock_env_get.return_value = "test_api_key"
+        mock_chat_class.return_value.invoke.side_effect = ValueError(
+            "400 INVALID_ARGUMENT: something else entirely"
+        )
+
+        with pytest.raises(ValueError):
+            llm._llm_google("some-model", "Test prompt", 500, None, False)
+
+
+class TestSessionMemory:
+    """The speaker must carry the night forward from one set to the next."""
+
+    @pytest.fixture
+    def store(self, tmp_path):
+        """Point the module's history at a scratch file for the test."""
+        from songs_teller.history import SessionHistory
+
+        store = SessionHistory(path=tmp_path / "history.json")
+        with patch("songs_teller.llm.history", store):
+            yield store
+
+    @patch("songs_teller.llm.speak_text")
+    @patch("songs_teller.llm._llm_google")
+    def test_songs_and_commentary_are_remembered(
+        self, mock_llm_google, mock_speak, store, sample_songs
+    ):
+        mock_llm_google.return_value = "Che set."
+
+        llm.process_with_llm(sample_songs)
+
+        remembered = store.recent()
+        assert len(remembered) == 1
+        assert remembered[0]["commentary"] == "Che set."
+        assert remembered[0]["songs"][0]["title"] == sample_songs[0]["title"]
+
+    @patch("songs_teller.llm.speak_text")
+    @patch("songs_teller.llm._llm_google")
+    def test_songs_survive_a_failed_call(
+        self, mock_llm_google, mock_speak, store, sample_songs
+    ):
+        """The set was played even when the model had nothing to say about it."""
+        mock_llm_google.side_effect = RuntimeError("boom")
+
+        llm.process_with_llm(sample_songs)
+
+        assert len(store.recent()) == 1
+
+    @patch("songs_teller.llm.speak_text")
+    @patch("songs_teller.llm._llm_google")
+    def test_previous_set_reaches_the_prompt(
+        self, mock_llm_google, mock_speak, store, sample_songs
+    ):
+        mock_llm_google.return_value = "Karma Police, girata in una notte."
+        llm.process_with_llm([{"artist": "Radiohead", "title": "Karma Police"}])
+
+        llm.process_with_llm(sample_songs)
+
+        prompt = mock_llm_google.call_args[0][1]
+        assert "Radiohead - Karma Police" in prompt
+        assert "Karma Police, girata in una notte." in prompt
+
+    @patch("songs_teller.llm.speak_text")
+    @patch("songs_teller.llm._llm_google")
+    def test_current_set_is_not_offered_as_history(
+        self, mock_llm_google, mock_speak, store, sample_songs
+    ):
+        """The songs on the table are not "earlier tonight"."""
+        mock_llm_google.return_value = "Che set."
+
+        llm.process_with_llm(sample_songs)
+
+        prompt = mock_llm_google.call_args[0][1]
+        assert "minuti fa" not in prompt

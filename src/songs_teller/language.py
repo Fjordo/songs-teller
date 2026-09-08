@@ -35,6 +35,25 @@ LANGUAGE_PROFILES = {
 FALLBACK_VOICE = "en-US-Neural2-D"
 FALLBACK_LANGUAGE_CODE = "en-US"
 
+# Headings for the memory block the prompt carries. They are part of the
+# prompt, so they have to be written in the language the model answers in.
+CONTEXT_LABELS = {
+    "it": {
+        "header": "CONTESTO — cosa è già successo stasera:",
+        "played": "Brani già suonati nei set precedenti:",
+        "said": "Cose che hai già raccontato — non ripeterle, semmai richiamale:",
+        "minute_ago": "un minuto fa",
+        "minutes_ago": "{minutes} minuti fa",
+    },
+    "en": {
+        "header": "CONTEXT — what has already happened tonight:",
+        "played": "Songs played in earlier sets:",
+        "said": "Things you already told — do not repeat them, call back to them at most:",
+        "minute_ago": "a minute ago",
+        "minutes_ago": "{minutes} minutes ago",
+    },
+}
+
 
 def get_language() -> str:
     """
@@ -71,6 +90,18 @@ def get_prompt_file(language: Optional[str] = None) -> str:
         A file name relative to the config directory
     """
     return config.get("prompt_file") or get_profile(language)["prompt_file"]
+
+
+def get_context_labels(language: Optional[str] = None) -> Dict[str, str]:
+    """
+    Return the memory-block headings for the given (or configured) language.
+
+    Returns:
+        A dict with 'header', 'played', 'said', 'minute_ago' and 'minutes_ago'
+        keys
+    """
+    language = language if language in CONTEXT_LABELS else get_language()
+    return CONTEXT_LABELS.get(language, CONTEXT_LABELS[DEFAULT_LANGUAGE])
 
 
 def resolve_google_voice(

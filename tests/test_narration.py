@@ -24,7 +24,7 @@ class TestResolveNarrationLength:
     def test_default_is_medium(self, clean_config):
         assert narration.resolve_narration_length() == narration.NARRATION_LENGTHS["medium"]
 
-    @pytest.mark.parametrize("name", ["short", "medium", "long"])
+    @pytest.mark.parametrize("name", ["short", "medium", "long", "extended"])
     def test_each_length_resolves(self, clean_config, name):
         clean_config["narration_length"] = name
         assert narration.resolve_narration_length() == narration.NARRATION_LENGTHS[name]
@@ -35,8 +35,9 @@ class TestResolveNarrationLength:
         assert budget == narration.NARRATION_LENGTHS[narration.DEFAULT_NARRATION_LENGTH]
 
     def test_budgets_grow_with_duration(self):
-        seconds = [narration.NARRATION_LENGTHS[n]["seconds"] for n in ("short", "medium", "long")]
-        words = [narration.NARRATION_LENGTHS[n]["max_words"] for n in ("short", "medium", "long")]
+        tiers = ("short", "medium", "long", "extended")
+        seconds = [narration.NARRATION_LENGTHS[n]["seconds"] for n in tiers]
+        words = [narration.NARRATION_LENGTHS[n]["max_words"] for n in tiers]
         assert seconds == sorted(seconds)
         assert words == sorted(words)
 
@@ -64,7 +65,8 @@ class TestBuildPrompt:
     def template(self, tmp_path, monkeypatch):
         path = tmp_path / "prompt.test.txt"
         path.write_text(
-            "Durata {target_seconds} secondi, max {max_words} parole.\n{songs_list}",
+            "Durata {target_seconds} secondi, max {max_words} parole.\n"
+            "{recent_context}\n{songs_list}",
             encoding="utf-8",
         )
         monkeypatch.setattr(narration, "get_config_path", lambda name: path)
@@ -85,6 +87,32 @@ class TestBuildPrompt:
         prompt = narration.build_prompt(sample_songs)
         assert "Durata 45 secondi, max 120 parole." in prompt
 
+    def test_recent_context_is_placed_in_the_template(
+        self, clean_config, template, sample_songs
+    ):
+        prompt = narration.build_prompt(
+            sample_songs, recent_context="Brani gia suonati:\n- Blur - Song 2"
+        )
+        assert "- Blur - Song 2" in prompt
+
+    def test_no_context_leaves_no_placeholder_behind(
+        self, clean_config, template, sample_songs
+    ):
+        assert narration.CONTEXT_PLACEHOLDER not in narration.build_prompt(sample_songs)
+
+    def test_a_template_without_the_placeholder_is_flagged(
+        self, clean_config, tmp_path, monkeypatch, sample_songs, caplog
+    ):
+        """A custom persona prompt would drop the memory in silence otherwise."""
+        path = tmp_path / "prompt.custom.txt"
+        path.write_text("{songs_list}", encoding="utf-8")
+        monkeypatch.setattr(narration, "get_config_path", lambda name: path)
+
+        with caplog.at_level("WARNING"):
+            narration.build_prompt(sample_songs, recent_context="- Blur - Song 2")
+
+        assert narration.CONTEXT_PLACEHOLDER in caplog.text
+
 
 class TestLoadPromptTemplate:
     """Tests for load_prompt_template."""
@@ -102,6 +130,7 @@ class TestLoadPromptTemplate:
         assert "{songs_list}" in template
         assert "{target_seconds}" in template
         assert "{max_words}" in template
+        assert narration.CONTEXT_PLACEHOLDER in template
 
     def test_english_prompt_carries_the_placeholders_too(self, clean_config):
         clean_config["language"] = "en"
@@ -109,6 +138,7 @@ class TestLoadPromptTemplate:
         assert "{songs_list}" in template
         assert "{target_seconds}" in template
         assert "{max_words}" in template
+        assert narration.CONTEXT_PLACEHOLDER in template
 
 
 class TestEnforceLength:

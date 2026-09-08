@@ -1,7 +1,7 @@
 {
     "mode": "google",
     "language": "it",
-    "narration_length": "medium",
+    "narration_length": "extended",
     "local": {
         "llm_api_url": "http://stepuntu:11434",
         "llm_model": "llama3.1",
@@ -23,6 +23,7 @@
     "google": {
         "llm_model": "gemini-3.5-flash",
         "thinking_level": "minimal",
+        "search_grounding": true,
         "tts_key_path": "songs-teller-23f5e6774738.json",
         "voices": {
             "it": {
@@ -39,6 +40,12 @@
             "speaking_rate": 1.0,
             "volume_gain_db": 0.0
         }
+    },
+    "memory": {
+        "enabled": true,
+        "window_minutes": 30,
+        "max_sessions": 4,
+        "persist": true
     },
     "save_session": false,
     "play_audio": true,

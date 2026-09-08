@@ -3,11 +3,14 @@
 Song Teller API Server — Main Flask application.
 """
 
+import argparse
 import logging
+from typing import List, Optional
 
 from flask import Flask
 
 from songs_teller.config import config, load_config
+from songs_teller.history import DEFAULT_WINDOW_MINUTES, is_enabled, set_enabled
 from songs_teller.language import get_language, resolve_google_voice
 from songs_teller.llm import DEFAULT_GOOGLE_MODEL, DEFAULT_LOCAL_MODEL, DEFAULT_MODE
 from songs_teller.narration import resolve_narration_length
@@ -35,9 +38,45 @@ def create_app() -> Flask:
     return app
 
 
-def main() -> None:
+def parse_args(argv: Optional[List[str]] = None) -> argparse.Namespace:
+    """
+    Parse the command line.
+
+    Args:
+        argv: Arguments to parse, or None to read them from the process
+
+    Returns:
+        The parsed namespace — ``memory`` is None when neither switch was given
+    """
+    parser = argparse.ArgumentParser(
+        prog="songs-teller",
+        description="Song Teller API server.",
+    )
+    memory = parser.add_mutually_exclusive_group()
+    memory.add_argument(
+        "--memory",
+        dest="memory",
+        action="store_true",
+        default=None,
+        help="Let the speaker remember the earlier sets of the night (default).",
+    )
+    memory.add_argument(
+        "--no-memory",
+        dest="memory",
+        action="store_false",
+        help="Comment every set on its own, with no memory of the previous ones.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: Optional[List[str]] = None) -> None:
     """Start the Songs Teller API server (console script entry point)."""
+    args = parse_args(argv)
     app = create_app()
+
+    # After create_app: load_config() would otherwise overwrite the override.
+    if args.memory is not None:
+        set_enabled(args.memory)
 
     mode = config.get("mode", DEFAULT_MODE)
     mode_config = config.get(mode, {})
@@ -57,6 +96,8 @@ def main() -> None:
         print(f"  TTS:   Chatterbox @ {mode_config.get('tts_api_url', 'N/A')}")
     print(f"  Lang:  {language} | Narration: {config.get('narration_length', 'medium')} (~{narration['seconds']}s)")
     print(f"  Audio: {'ON' if config.get('play_audio') else 'OFF'} | Buffer: {'ON' if config.get('buffer_audio') else 'OFF'}")
+    memory_window = (config.get("memory") or {}).get("window_minutes", DEFAULT_WINDOW_MINUTES)
+    print(f"  Memory: {f'ON (last {memory_window} min)' if is_enabled() else 'OFF'}")
     print(f"\nEndpoints:")
     print("  POST /api/song              - Add a song to current session")
     print("  POST /api/session/reset     - Reset session (process songs)")

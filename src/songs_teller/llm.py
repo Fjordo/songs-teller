@@ -11,6 +11,7 @@ import requests
 from langchain_google_genai import ChatGoogleGenerativeAI
 
 from songs_teller.config import config
+from songs_teller.history import history
 from songs_teller.narration import build_prompt, enforce_length, resolve_narration_length
 from songs_teller.tts import speak_text
 from songs_teller.utils import normalize_ollama_url
@@ -30,6 +31,13 @@ HTTP_TIMEOUT = 240  # seconds — max wait for LLM server response
 # outright — `thinking_level` is the parameter it accepts.
 DEFAULT_THINKING_LEVEL = "minimal"
 
+# Google Search grounding, the built-in tool Gemini 3.x models accept. It is
+# what lets the speaker mention an anniversary or a live date without inventing
+# it — the alternative is trusting the model's training cut-off. Open models
+# served through the same API (Gemma) do not support it; the call degrades to
+# an ungrounded one rather than failing.
+GOOGLE_SEARCH_TOOL = {"google_search": {}}
+
 
 def process_with_llm(songs: List[Dict[str, str]]) -> None:
     """
@@ -42,22 +50,62 @@ def process_with_llm(songs: List[Dict[str, str]]) -> None:
     if not songs:
         return
 
+    # Recorded before the call: the set was played whether or not the model
+    # manages to say anything about it, and the next one should know.
+    entry = _remember(songs)
+
     try:
         mode = config.get("mode", DEFAULT_MODE)
         mode_config = config.get(mode, {})
         model = mode_config.get("llm_model", DEFAULT_GOOGLE_MODEL if mode == "google" else DEFAULT_LOCAL_MODEL)
 
         narration = resolve_narration_length()
-        final_prompt = build_prompt(songs, narration)
+        final_prompt = build_prompt(
+            songs, narration, recent_context=_recent_context(entry)
+        )
 
         content = _call_llm(
             mode, model, mode_config, final_prompt, narration["max_output_tokens"]
         )
 
         if content:
-            _display_and_speak(enforce_length(content, narration))
+            spoken = enforce_length(content, narration)
+            _remember_commentary(entry, spoken)
+            _display_and_speak(spoken)
     except Exception as e:
         logger.error("Error in process_with_llm: %s", e)
+
+
+def _remember(songs: List[Dict[str, str]]) -> Dict:
+    """Record the set. A memory failure must not cost the commentary."""
+    try:
+        return history.remember(songs)
+    except Exception as e:
+        logger.warning("Could not record the session in memory: %s", e)
+        return {}
+
+
+def _remember_commentary(entry: Dict, spoken: str) -> None:
+    """Attach the spoken text to the recorded set, if the memory still works."""
+    try:
+        history.attach_commentary(entry, spoken)
+    except Exception as e:
+        logger.warning("Could not record the commentary in memory: %s", e)
+
+
+def _recent_context(current: Dict) -> str:
+    """
+    Render what the speaker already knows, minus the set it is about to cover.
+
+    ``current`` is already in the window — it was recorded first so a failed
+    call still leaves a trace — and feeding it back as "earlier" would have the
+    speaker introducing the songs as old news.
+    """
+    try:
+        return history.format_context(exclude=current)
+    except Exception as e:
+        logger.warning("Could not build session memory: %s", e)
+        return ""
 
 
 def _call_llm(
@@ -74,6 +122,7 @@ def _call_llm(
             prompt,
             max_output_tokens,
             mode_config.get("thinking_level", DEFAULT_THINKING_LEVEL),
+            mode_config.get("search_grounding", True),
         )
     return _llm_local(model, mode_config, prompt, max_output_tokens)
 
@@ -106,6 +155,7 @@ def _llm_google(
     prompt: str,
     max_output_tokens: Optional[int] = None,
     thinking_level: Optional[str] = DEFAULT_THINKING_LEVEL,
+    search_grounding: bool = True,
 ) -> Optional[str]:
     """
     Call a Google model via LangChain.
@@ -115,6 +165,7 @@ def _llm_google(
         prompt: The prompt to send
         max_output_tokens: Cap on generated tokens, bounding the wait
         thinking_level: Reasoning effort, or None to leave it to the model
+        search_grounding: Let the model check its facts with Google Search
 
     Returns:
         LLM response content or None if error
@@ -124,7 +175,11 @@ def _llm_google(
         logger.error("GOOGLE_AI_STUDIO_API_KEY not found in environment. Please set it to use Google LLM.")
         return None
 
-    logger.info("Sending request to Google (%s)...", model)
+    logger.info(
+        "Sending request to Google (%s%s)...",
+        model,
+        ", grounded" if search_grounding else "",
+    )
     client_kwargs = {
         "model": model,
         "google_api_key": api_key,
@@ -134,25 +189,46 @@ def _llm_google(
     if thinking_level:
         client_kwargs["thinking_level"] = thinking_level
 
-    try:
-        response = ChatGoogleGenerativeAI(**client_kwargs).invoke(prompt)
-    except Exception as e:
-        if not thinking_level or not _is_unsupported_parameter_error(e):
-            raise
-        # Not every model accepts a reasoning setting; the answer matters more.
-        logger.warning(
-            "Model %s rejected thinking_level=%r (%s). Retrying without it.",
-            model,
-            thinking_level,
-            e,
-        )
-        client_kwargs.pop("thinking_level")
-        response = ChatGoogleGenerativeAI(**client_kwargs).invoke(prompt)
+    invoke_kwargs = {"tools": [GOOGLE_SEARCH_TOOL]} if search_grounding else {}
+
+    response = _invoke_google(model, client_kwargs, prompt, invoke_kwargs)
     content = _extract_text(getattr(response, "content", response))
 
     if not content:
         _log_empty_response(response)
     return content
+
+
+def _invoke_google(
+    model: str, client_kwargs: Dict, prompt: str, invoke_kwargs: Dict
+):
+    """
+    Send the request, shedding options the model turns out not to accept.
+
+    Grounding goes first and reasoning second: an ungrounded commentary is
+    still a commentary, while no answer at all leaves the set in silence.
+    """
+    while True:
+        try:
+            return ChatGoogleGenerativeAI(**client_kwargs).invoke(prompt, **invoke_kwargs)
+        except Exception as e:
+            if not _is_unsupported_parameter_error(e):
+                raise
+            if invoke_kwargs.pop("tools", None) is not None:
+                logger.warning(
+                    "Model %s rejected Google Search grounding (%s). "
+                    "Retrying ungrounded — facts will come from training data only.",
+                    model,
+                    e,
+                )
+            elif client_kwargs.pop("thinking_level", None) is not None:
+                logger.warning(
+                    "Model %s rejected thinking_level (%s). Retrying without it.",
+                    model,
+                    e,
+                )
+            else:
+                raise
 
 
 def _is_unsupported_parameter_error(error: Exception) -> bool:

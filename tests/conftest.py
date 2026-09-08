@@ -114,6 +114,17 @@ def reset_session_auto(reset_session):
     current_session["last_updated"] = None
 
 
+@pytest.fixture(autouse=True)
+def isolated_history(tmp_path, monkeypatch):
+    """Keep the tests off the real data/history.json."""
+    from songs_teller import history as history_module
+
+    store = history_module.SessionHistory(path=tmp_path / "history.json")
+    monkeypatch.setattr(history_module, "history", store)
+    monkeypatch.setattr("songs_teller.llm.history", store)
+    return store
+
+
 @pytest.fixture
 def mock_llm_response():
     """Mock LLM response."""

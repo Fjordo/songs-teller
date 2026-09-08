@@ -6,6 +6,40 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Releases before 1.6.0 predate this file; see the git history for those.
 
+## [1.7.0] - 2026-09-08
+
+Storytelling: the speaker remembers the night, checks its facts against Google
+Search and is given room for a monologue instead of a recap.
+
+### Added
+
+- Session memory (`history.py`): each closed session — its songs and the
+  commentary that was actually spoken — is kept in a rolling window of the last
+  `memory.window_minutes` (default 30) and handed to the next prompt as
+  `{recent_context}`. The speaker can call back to an earlier track and is told
+  not to repeat an anecdote it has already used tonight.
+- The window is mirrored to `data/history.json`, so restarting the server
+  mid-evening does not cost the speaker the last half hour. Turn it off with
+  `memory.persist`.
+- `--memory` / `--no-memory` on the `songs-teller` command line, overriding
+  `memory.enabled` for a night without editing the configuration. The startup
+  banner reports which one is in force.
+- `google.search_grounding` (default `true`): Gemini 3.x models check dates,
+  anniversaries and news against Google Search before writing them. Free on the
+  AI Studio tier, and the answer to "actual news about the tracks" without
+  inventing any. Models that do not support the tool — `gemma-4-31b-it` — are
+  retried ungrounded rather than failing.
+- `narration_length: "extended"` (~100 s, 250 words) for a monologue with a
+  real arc. It is the new default in the shipped configuration.
+
+### Changed
+
+- Both prompts ask for a story rather than a recap: an opening hook, stories
+  and recent news in the middle, a closing line that ties the set together —
+  and two or three tracks covered properly instead of every one in passing.
+  The "stick to the facts, invent nothing" constraint is now backed by the
+  search tool rather than by instruction alone.
+
 ## [1.6.0] - 2026-09-08
 
 Italian narration: the commentary is now written and spoken in Italian, and the
