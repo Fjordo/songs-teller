@@ -17,7 +17,7 @@ Once installed, open a terminal (PowerShell or Command Prompt) and run the follo
 ollama pull llama3.1
 ```
 
-*Note: You can use other models like `llama3`, `mistral`, etc., but make sure to update `app/config.json` if you do.*
+*Note: You can use other models like `llama3`, `mistral`, etc., but make sure to update `config/config.json` if you do.*
 
 ## 3. Run the Ollama Server
 
@@ -32,21 +32,26 @@ ollama serve
 
 ## 4. Configuration
 
-The `songs-teller` API connects to Ollama using the settings in `app/config.json`.
-
-Default configuration:
+The `songs-teller` API connects to Ollama using the `local` section of
+`config/config.json`, which is used when `mode` is `"local"`:
 
 ```json
 {
-    "llm_api_url": "http://localhost:11434/api/generate",
-    "llm_model": "llama3.1",
-    "prompt_file": "prompt.txt"
+    "mode": "local",
+    "local": {
+        "llm_api_url": "http://localhost:11434",
+        "llm_model": "llama3.1",
+        "tts_api_url": "http://localhost:4123/v1/audio/speech"
+    }
 }
 ```
 
-- **llm_api_url**: The URL where Ollama is running.
+- **llm_api_url**: The base URL where Ollama is running. An `/api/...` suffix is
+  stripped, so both forms work.
 - **llm_model**: The name of the model you pulled (e.g., `llama3.1`).
-- **prompt_file**: The text file containing the prompt template.
+
+The prompt follows the `language` setting (`prompt.it.txt` or `prompt.txt`);
+set `prompt_file` at the top level only to override it with a custom persona.
 
 ## 5. Troubleshooting
 

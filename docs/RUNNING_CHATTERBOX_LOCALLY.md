@@ -37,19 +37,24 @@ We recommend using Docker Compose to run Chatterbox.
 
 Chatterbox runs on port **4123** by default.
 
-To configure `songs-teller` to use it, update your `app/config.json`:
+To configure `songs-teller` to use it, edit `config/config.json`. The TTS keys
+live inside the `local` section, next to the Ollama ones; `play_audio` is a
+top-level setting:
 
 ```json
 {
-    "tts_api_url": "http://localhost:4123/v1/audio/speech",
-    "tts_voice": "default",
+    "mode": "local",
     "play_audio": true,
-    "tts_options": {
-        "response_format": "mp3",
-        "speed": 1,
-        "temperature": 0.1,
-        "exaggeration": 0.25,
-        "streaming_limit": 3000
+    "local": {
+        "tts_api_url": "http://localhost:4123/v1/audio/speech",
+        "tts_voice": "default",
+        "tts_options": {
+            "response_format": "mp3",
+            "speed": 1,
+            "temperature": 0.1,
+            "exaggeration": 0.25,
+            "streaming_limit": 3000
+        }
     }
 }
 ```
@@ -67,7 +72,7 @@ Chatterbox allows you to use custom voices by uploading a reference audio file.
     ```
 
 2. **Use it**:
-    Update `tts_voice` in `app/config.json` to `"my-custom-voice"`.
+    Update `local.tts_voice` in `config/config.json` to `"my-custom-voice"`.
 
 ## 4. Verification
 
