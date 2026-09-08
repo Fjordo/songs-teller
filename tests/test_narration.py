@@ -75,17 +75,28 @@ class TestBuildPrompt:
     def test_all_placeholders_filled(self, clean_config, template, sample_songs):
         clean_config["narration_length"] = "short"
         prompt = narration.build_prompt(sample_songs)
+        budget = narration.NARRATION_LENGTHS["short"]
 
         assert "{target_seconds}" not in prompt
         assert "{max_words}" not in prompt
         assert "{songs_list}" not in prompt
-        assert "Durata 15 secondi, max 40 parole." in prompt
+        # Read off the table rather than copied from it: the budgets move when
+        # the speaking rate is retuned, and a test that hardcodes them only
+        # ever reports that somebody changed a number on purpose.
+        assert (
+            f"Durata {budget['seconds']} secondi, max {budget['max_words']} parole."
+            in prompt
+        )
         assert "- Pink Floyd - Time" in prompt
 
     def test_length_changes_the_prompt(self, clean_config, template, sample_songs):
         clean_config["narration_length"] = "long"
         prompt = narration.build_prompt(sample_songs)
-        assert "Durata 45 secondi, max 120 parole." in prompt
+        budget = narration.NARRATION_LENGTHS["long"]
+        assert (
+            f"Durata {budget['seconds']} secondi, max {budget['max_words']} parole."
+            in prompt
+        )
 
     def test_recent_context_is_placed_in_the_template(
         self, clean_config, template, sample_songs
@@ -151,11 +162,17 @@ class TestEnforceLength:
 
     def test_overlong_answer_trimmed_on_a_sentence_boundary(self, clean_config):
         clean_config["narration_length"] = "short"
-        # short budget is 40 words, tolerance 1.4 -> trims past 56 words.
-        content = " ".join(["Parola di prova numero {}.".format(i) for i in range(40)])
+        hard_limit = int(
+            narration.NARRATION_LENGTHS["short"]["max_words"] * narration.TRIM_TOLERANCE
+        )
+        # Five words a sentence, so comfortably past the limit whatever it is.
+        sentences = hard_limit // 5 + 5
+        content = " ".join(
+            ["Parola di prova numero {}.".format(i) for i in range(sentences)]
+        )
         result = narration.enforce_length(content)
 
-        assert len(result.split()) <= 56
+        assert len(result.split()) <= hard_limit
         assert result.endswith(".")
 
     def test_whitespace_is_stripped(self, clean_config):

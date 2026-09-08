@@ -9,7 +9,7 @@
 - **AI commentary** — generates radio DJ-style narration using Google Gemini or local Ollama
 - **Text-to-Speech** — synthesises audio via Google Cloud TTS or a Chatterbox-compatible service
 - **Italian or English** — one `language` setting picks the prompt, the voice and the text rules
-- **Narration length** — `short` (~15 s), `medium` (~30 s), `long` (~45 s) or `extended` (~100 s, 250 words), which also bounds generation time
+- **Narration length** — `short` (~15 s), `medium` (~30 s), `long` (~45 s) or `extended` (~100 s, 290 words), which also bounds generation time
 - **Session memory** — the speaker remembers the last half hour of sets, calls back to them and does not tell the same anecdote twice
 - **Grounded facts** — Gemini checks dates, anniversaries and news with Google Search before putting them on air
 - **Speech-ready text** — markdown, emoji and abbreviations are stripped or expanded before synthesis
@@ -144,8 +144,8 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
         },
         "tts_options": {
             "response_format": "wav",
-            "speaking_rate": 1.0,
-            "volume_gain_db": 0.0
+            "speaking_rate": 1.15,
+            "volume_gain_db": 2.0
         }
     },
     "local": {
@@ -169,7 +169,7 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 | Key | Description |
 | --- | ----------- |
 | `language` | `it` or `en`. Picks the prompt file, the Google voice and the abbreviation rules. |
-| `narration_length` | `short` (~15 s, 40 words), `medium` (~30 s, 80 words), `long` (~45 s, 120 words) or `extended` (~100 s, 250 words). Also caps the model's output tokens, so a shorter setting means a shorter wait between sets. |
+| `narration_length` | `short` (~15 s, 45 words), `medium` (~30 s, 90 words), `long` (~45 s, 130 words) or `extended` (~100 s, 290 words). Also caps the model's output tokens, so a shorter setting means a shorter wait between sets. The word budgets assume the configured `speaking_rate`; raising it means more words in the same gap, not a shorter one. |
 | `google.llm_model` | The Gemini model. `gemini-3.5-flash-lite` (default) gets 500 requests a day on the free tier against the 20 of `gemini-3.5-flash`, and an evening runs through 20 well before the last set. |
 | `google.search_grounding` | `true` (default) lets the model check its facts with Google Search. See the note below. |
 | `memory.enabled` | `true` (default) gives the speaker the earlier sets of the night. `--no-memory` overrides it at startup. |
@@ -178,7 +178,7 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 | `memory.persist` | `true` (default) mirrors the window to `data/history.json`, so a restart mid-evening does not wipe it. |
 | `google.thinking_level` | `minimal` (default), `low`, `medium` or `high`. See the note below. |
 | `google.voices.<lang>` | The voice and locale used for that language. Omit it to take the built-in default from `language.py`. |
-| `google.tts_options` | Passed to Google TTS. `speaking_rate` (0.25–2.0) and `volume_gain_db` are the useful knobs; `pitch` is dropped for Chirp 3 HD voices, which do not support it. |
+| `google.tts_options` | Passed to Google TTS. `speaking_rate` (0.25–2.0) and `volume_gain_db` are the useful knobs; `pitch` is dropped for Chirp 3 HD voices, which do not support it. Gain is in decibels, not percent: about +1.2 dB is 15% more amplitude, about +2 dB is 15% louder to the ear. It applies at synthesis, so it lifts the commentary only — not the opening clip, and not local mode. |
 | `prompt_file` | Optional. Overrides the language's prompt, for a custom persona. |
 
 > **Reasoning models and `thinking_level`.** Some models reason before answering, and a narration-sized token budget is small enough that they can spend all of it thinking and return nothing at all — an empty commentary and a silent session. `gemma-4-31b-it` does exactly this: 497 reasoning tokens, `finish_reason: MAX_TOKENS`, no answer. `thinking_level: "minimal"` keeps the model on the answer, which is also what you want for latency, since the wait between sets is the part a DJ actually feels. Note that `gemma-4-31b-it` rejects the older `thinking_budget` parameter outright (`400 INVALID_ARGUMENT`); `thinking_level` is the one it accepts. Models that support neither are retried automatically without the setting.

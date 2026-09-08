@@ -23,17 +23,22 @@ DEFAULT_PROMPT_TEMPLATE = "Analyze these songs:\n{songs_list}"
 CONTEXT_PLACEHOLDER = "{recent_context}"
 
 # How long the narration should run. Word budgets assume a speaking rate of
-# roughly 2.5 words per second, which is what the HD voices deliver at
-# speaking_rate 1.0. The token caps bound generation time — the wait between
-# sets is what the DJ actually feels.
+# roughly 2.9 words per second: the HD voices deliver about 2.5 at
+# speaking_rate 1.0, and config.json runs them at 1.15. Raising the rate buys
+# words rather than time — the durations below are what the DJ planned the gap
+# around, so they stay put and the budgets grow to fill them. Change the rate
+# in config.json and these numbers need revisiting.
+# The token caps bound generation time — the wait between sets is what the DJ
+# actually feels — and already sit well above the word budgets, so they are
+# unchanged.
 NARRATION_LENGTHS = {
-    "short": {"seconds": 15, "max_words": 40, "max_output_tokens": 300},
-    "medium": {"seconds": 30, "max_words": 80, "max_output_tokens": 500},
-    "long": {"seconds": 45, "max_words": 120, "max_output_tokens": 700},
+    "short": {"seconds": 15, "max_words": 45, "max_output_tokens": 300},
+    "medium": {"seconds": 30, "max_words": 90, "max_output_tokens": 500},
+    "long": {"seconds": 45, "max_words": 130, "max_output_tokens": 700},
     # Room for a monologue with a real arc rather than a recap. The token cap
     # leaves headroom above the word budget because grounded answers spend
     # part of it on search before they start writing.
-    "extended": {"seconds": 100, "max_words": 250, "max_output_tokens": 1600},
+    "extended": {"seconds": 100, "max_words": 290, "max_output_tokens": 1600},
 }
 DEFAULT_NARRATION_LENGTH = "medium"
 

@@ -1,7 +1,7 @@
 {
     "mode": "google",
     "language": "it",
-    "narration_length": "extended",
+    "narration_length": "medium",
     "local": {
         "llm_api_url": "http://stepuntu:11434",
         "llm_model": "llama3.1",
@@ -37,8 +37,8 @@
         },
         "tts_options": {
             "response_format": "wav",
-            "speaking_rate": 1.0,
-            "volume_gain_db": 0.0
+            "speaking_rate": 1.15,
+            "volume_gain_db": 2.0
         }
     },
     "memory": {
