@@ -38,6 +38,7 @@ _FIELD_LABELS = {
     "tts_options": "TTS options",
     "save_session": "Save session",
     "opening_audio_path": "Opening audio",
+    "normalize_peak_dbfs": "Peak",
     "prompt_file": "Prompt file",
 }
 

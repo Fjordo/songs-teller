@@ -2,10 +2,13 @@
 Text-to-Speech synthesis and audio playback.
 """
 
+import array
 import io
 import logging
+import math
 import os
 import re
+import sys
 import tempfile
 import time
 import wave
@@ -157,6 +160,7 @@ def synthesize_audio_google(text: str, output_path: str) -> bool:
         )
 
         _concatenate_audio_parts(audio_parts, output_path)
+        _apply_configured_loudness(output_path)
 
         logger.info("Audio saved to %s", output_path)
         return True
@@ -449,6 +453,7 @@ def synthesize_audio_local(text: str, output_path: str) -> bool:
 
         if response.status_code == 200:
             _save_audio_stream(response, output_path)
+            _apply_configured_loudness(output_path)
             logger.info("Audio saved to %s", output_path)
             return True
         else:
@@ -496,6 +501,131 @@ def _save_audio_stream(response, output_path: str) -> None:
         for chunk in response.iter_content(chunk_size=1024):
             if chunk:
                 f.write(chunk)
+
+
+# ---------------------------------------------------------------------------
+# Loudness
+# ---------------------------------------------------------------------------
+
+# Nothing on the playback side can make the speaker louder: pygame's
+# set_volume tops out at 1.0, which is the file as it was synthesized. The
+# only lever left is the samples themselves, and the safe way to lift them is
+# to scale until the loudest one sits just under full scale — a fixed gain has
+# no idea how much headroom a given take left and eventually clips it.
+#
+# This also supersedes google.tts_options.volume_gain_db: whatever level
+# Google hands back, normalizing to a fixed peak lands on the same place, so
+# the two knobs together are just the second one.
+FULL_SCALE_16BIT = 32767
+
+#: Peak the samples are scaled to when normalization is off but a caller asks
+#: for it explicitly. A dB below full scale leaves the DAC some room.
+DEFAULT_PEAK_DBFS = -1.0
+
+
+def _apply_configured_loudness(path: str) -> None:
+    """Normalize the freshly synthesized file, if config.json asks for it.
+
+    Absent ``normalize_peak_dbfs`` means the audio is left at whatever level
+    the voice produced, which is what someone who has not tuned this wants.
+    """
+    peak_dbfs = config.get("normalize_peak_dbfs")
+    if peak_dbfs is None:
+        return
+
+    if not path.lower().endswith(".wav"):
+        logger.info(
+            "Normalization reads PCM, so it skips %s. Set response_format to "
+            "'wav' for this mode if you want the level raised.",
+            os.path.basename(path),
+        )
+        return
+
+    try:
+        normalize_wav_peak(path, float(peak_dbfs))
+    except Exception as e:
+        # A file at the wrong level still plays; failing to normalize it must
+        # not cost the DJ the commentary.
+        logger.warning("Could not normalize %s: %s", path, e)
+
+
+def normalize_wav_peak(path: str, peak_dbfs: float = DEFAULT_PEAK_DBFS) -> bool:
+    """
+    Scale a 16-bit WAV in place so its loudest sample sits at ``peak_dbfs``.
+
+    Args:
+        path: Path to the WAV file, rewritten in place
+        peak_dbfs: Target peak in dB below full scale (negative, e.g. -1.0)
+
+    Returns:
+        True when the file was rewritten, False when it was left alone.
+    """
+    try:
+        with wave.open(path, "rb") as wav:
+            params = wav.getparams()
+            frames = wav.readframes(wav.getnframes())
+    except wave.Error as e:
+        logger.warning("%s is not a WAV this module can read: %s", path, e)
+        return False
+
+    if params.sampwidth != 2:
+        logger.warning(
+            "Only 16-bit WAV can be normalized; %s is %d-bit.",
+            path,
+            params.sampwidth * 8,
+        )
+        return False
+
+    samples = array.array("h")
+    if samples.itemsize != 2:
+        logger.warning("No 16-bit array type on this platform; skipping.")
+        return False
+
+    samples.frombytes(frames)
+    # WAV is little-endian on every platform; array reads native order.
+    if sys.byteorder == "big":
+        samples.byteswap()
+
+    if not samples:
+        return False
+
+    peak = max(max(samples), -min(samples))
+    if peak <= 0:
+        logger.info("Audio is silent, nothing to normalize.")
+        return False
+
+    target = FULL_SCALE_16BIT * (10.0 ** (peak_dbfs / 20.0))
+    factor = target / peak
+    if factor <= 1.0:
+        logger.info(
+            "Audio already peaks at %.1f dBFS, at or above the %.1f target.",
+            20 * math.log10(peak / FULL_SCALE_16BIT),
+            peak_dbfs,
+        )
+        return False
+
+    scaled = array.array(
+        "h",
+        [
+            max(-FULL_SCALE_16BIT, min(FULL_SCALE_16BIT, int(sample * factor)))
+            for sample in samples
+        ],
+    )
+    if sys.byteorder == "big":
+        scaled.byteswap()
+
+    with wave.open(path, "wb") as out:
+        out.setparams(params)
+        out.writeframes(scaled.tobytes())
+
+    logger.info(
+        "Normalized %s: %.1f dBFS -> %.1f dBFS (x%.2f)",
+        os.path.basename(path),
+        20 * math.log10(peak / FULL_SCALE_16BIT),
+        peak_dbfs,
+        factor,
+    )
+    return True
 
 
 # ---------------------------------------------------------------------------

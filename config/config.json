@@ -37,8 +37,8 @@
         },
         "tts_options": {
             "response_format": "wav",
-            "speaking_rate": 1.15,
-            "volume_gain_db": 2.0
+            "speaking_rate": 1.10,
+            "volume_gain_db": 0.0
         }
     },
     "memory": {
@@ -47,6 +47,7 @@
         "max_sessions": 4,
         "persist": true
     },
+    "normalize_peak_dbfs": -1.0,
     "save_session": false,
     "play_audio": true,
     "buffer_audio": false,

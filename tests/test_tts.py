@@ -2,6 +2,7 @@
 Tests for Text-to-Speech integration.
 """
 
+import array
 import io
 import os
 import tempfile
@@ -668,3 +669,127 @@ class TestAudioEncoding:
             {"response_format": "mp3"}, "it-IT-Chirp3-HD-Charon"
         )
         assert cfg.audio_encoding.name == "MP3"
+
+
+class TestNormalizeWavPeak:
+    """pygame non puo' amplificare: l'unico posto e' nei campioni."""
+
+    @staticmethod
+    def _write_wav(path, samples, sampwidth=2, framerate=24000):
+        with wave.open(str(path), "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(sampwidth)
+            wav.setframerate(framerate)
+            wav.writeframes(array.array("h", samples).tobytes())
+
+    @staticmethod
+    def _peak(path):
+        with wave.open(str(path), "rb") as wav:
+            data = array.array("h")
+            data.frombytes(wav.readframes(wav.getnframes()))
+        return max(max(data), -min(data))
+
+    def test_a_quiet_take_is_lifted_to_the_target(self, tmp_path):
+        path = tmp_path / "quiet.wav"
+        self._write_wav(path, [1000, -800, 500, 0])
+
+        assert tts.normalize_wav_peak(str(path), -1.0) is True
+
+        target = tts.FULL_SCALE_16BIT * (10 ** (-1.0 / 20))
+        assert self._peak(path) == pytest.approx(target, rel=0.01)
+
+    def test_the_shape_of_the_waveform_survives(self, tmp_path):
+        """Normalizzare e' un fattore unico su tutti i campioni, non per campione."""
+        path = tmp_path / "shape.wav"
+        self._write_wav(path, [1000, -500, 250])
+
+        tts.normalize_wav_peak(str(path), -1.0)
+
+        with wave.open(str(path), "rb") as wav:
+            data = array.array("h")
+            data.frombytes(wav.readframes(wav.getnframes()))
+        assert data[0] / data[1] == pytest.approx(-2.0, rel=0.01)
+        assert data[0] / data[2] == pytest.approx(4.0, rel=0.01)
+
+    def test_the_format_is_preserved(self, tmp_path):
+        path = tmp_path / "format.wav"
+        self._write_wav(path, [1000, -800], framerate=16000)
+
+        tts.normalize_wav_peak(str(path), -1.0)
+
+        with wave.open(str(path), "rb") as wav:
+            assert wav.getframerate() == 16000
+            assert wav.getnchannels() == 1
+            assert wav.getsampwidth() == 2
+
+    def test_an_already_loud_take_is_left_alone(self, tmp_path):
+        path = tmp_path / "loud.wav"
+        self._write_wav(path, [32000, -32700])
+        before = path.read_bytes()
+
+        assert tts.normalize_wav_peak(str(path), -1.0) is False
+        assert path.read_bytes() == before
+
+    def test_silence_does_not_divide_by_zero(self, tmp_path):
+        path = tmp_path / "silence.wav"
+        self._write_wav(path, [0, 0, 0])
+
+        assert tts.normalize_wav_peak(str(path), -1.0) is False
+
+    def test_a_file_that_is_not_wav_is_refused(self, tmp_path):
+        path = tmp_path / "not.wav"
+        path.write_bytes(b"ID3 questo e' un mp3")
+
+        assert tts.normalize_wav_peak(str(path), -1.0) is False
+
+    def test_only_16_bit_is_handled(self, tmp_path):
+        path = tmp_path / "eight.wav"
+        with wave.open(str(path), "wb") as wav:
+            wav.setnchannels(1)
+            wav.setsampwidth(1)
+            wav.setframerate(24000)
+            wav.writeframes(bytes([100, 200, 50]))
+
+        assert tts.normalize_wav_peak(str(path), -1.0) is False
+
+
+class TestConfiguredLoudness:
+    """Il knob assente vuol dire 'lascia il livello com'e''."""
+
+    def test_nothing_happens_without_the_key(self, tmp_path):
+        path = tmp_path / "audio.wav"
+        path.write_bytes(b"non verra' nemmeno aperto")
+
+        with patch.dict(tts.config, {}, clear=True):
+            with patch.object(tts, "normalize_wav_peak") as normalize:
+                tts._apply_configured_loudness(str(path))
+
+        normalize.assert_not_called()
+
+    def test_the_configured_peak_reaches_the_normalizer(self, tmp_path):
+        path = tmp_path / "audio.wav"
+
+        with patch.dict(tts.config, {"normalize_peak_dbfs": -3.0}):
+            with patch.object(tts, "normalize_wav_peak") as normalize:
+                tts._apply_configured_loudness(str(path))
+
+        normalize.assert_called_once_with(str(path), -3.0)
+
+    def test_a_non_wav_file_is_skipped(self, tmp_path):
+        path = tmp_path / "audio.mp3"
+
+        with patch.dict(tts.config, {"normalize_peak_dbfs": -1.0}):
+            with patch.object(tts, "normalize_wav_peak") as normalize:
+                tts._apply_configured_loudness(str(path))
+
+        normalize.assert_not_called()
+
+    def test_a_failure_does_not_cost_the_commentary(self, tmp_path):
+        """Un file al livello sbagliato si sente comunque."""
+        path = tmp_path / "audio.wav"
+
+        with patch.dict(tts.config, {"normalize_peak_dbfs": -1.0}):
+            with patch.object(
+                tts, "normalize_wav_peak", side_effect=OSError("disco pieno")
+            ):
+                tts._apply_configured_loudness(str(path))  # non deve sollevare

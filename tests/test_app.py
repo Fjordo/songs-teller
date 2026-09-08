@@ -2,6 +2,7 @@
 Tests for Flask application creation and configuration.
 """
 
+import re
 from unittest.mock import patch
 
 import pytest
@@ -120,7 +121,9 @@ class TestStartupBanner:
             api.main([])
 
         out = capsys.readouterr().out
-        assert "Grounding:     OFF" in out
+        # The column is as wide as the longest label in the whole banner, so
+        # asserting the padding here means a new config key breaks this test.
+        assert re.search(r"Grounding: +OFF", out)
         assert "...WXYZ" in out
 
 
