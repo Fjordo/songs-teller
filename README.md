@@ -135,7 +135,7 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
     "language": "it",
     "narration_length": "extended",
     "google": {
-        "llm_model": "gemini-3.5-flash",
+        "llm_model": "gemini-3.5-flash-lite",
         "search_grounding": true,
         "tts_key_path": "your-service-account.json",
         "voices": {
@@ -170,6 +170,7 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 | --- | ----------- |
 | `language` | `it` or `en`. Picks the prompt file, the Google voice and the abbreviation rules. |
 | `narration_length` | `short` (~15 s, 40 words), `medium` (~30 s, 80 words), `long` (~45 s, 120 words) or `extended` (~100 s, 250 words). Also caps the model's output tokens, so a shorter setting means a shorter wait between sets. |
+| `google.llm_model` | The Gemini model. `gemini-3.5-flash-lite` (default) gets 500 requests a day on the free tier against the 20 of `gemini-3.5-flash`, and an evening runs through 20 well before the last set. |
 | `google.search_grounding` | `true` (default) lets the model check its facts with Google Search. See the note below. |
 | `memory.enabled` | `true` (default) gives the speaker the earlier sets of the night. `--no-memory` overrides it at startup. |
 | `memory.window_minutes` | How far back the speaker remembers (default `30`). Older sets drop out. |
@@ -182,7 +183,7 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 
 > **Reasoning models and `thinking_level`.** Some models reason before answering, and a narration-sized token budget is small enough that they can spend all of it thinking and return nothing at all — an empty commentary and a silent session. `gemma-4-31b-it` does exactly this: 497 reasoning tokens, `finish_reason: MAX_TOKENS`, no answer. `thinking_level: "minimal"` keeps the model on the answer, which is also what you want for latency, since the wait between sets is the part a DJ actually feels. Note that `gemma-4-31b-it` rejects the older `thinking_budget` parameter outright (`400 INVALID_ARGUMENT`); `thinking_level` is the one it accepts. Models that support neither are retried automatically without the setting.
 
-> **Grounding and invented facts.** Asking for "actual news about the tracks" from a model's training data is asking for plausible inventions: a tour that was never announced, an anniversary off by a year. With `search_grounding` the Gemini 3.x models check names, dates and news against Google Search before writing, which is what makes the anniversaries and live dates in the commentary worth putting on air. It is free on the AI Studio tier (5,000 grounded requests a month) and costs a fraction of a second. Open models served through the same API — `gemma-4-31b-it` — do not support it: the call is retried ungrounded and logs a warning rather than failing, and the commentary falls back to training data only.
+> **Grounding and invented facts.** Asking for "actual news about the tracks" from a model's training data is asking for plausible inventions: a tour that was never announced, an anniversary off by a year. With `search_grounding` the Gemini 3.x models check names, dates and news against Google Search before writing, which is what makes the anniversaries and live dates in the commentary worth putting on air. It needs a project with billing enabled: on the free tier every grounded call comes back `429 RESOURCE_EXHAUSTED` no matter what the model's own quota says, because the tool is metered apart from the model and the per-model rows of the AI Studio dashboard account for none of it. Rather than failing, the call is retried ungrounded and grounding is then dropped for the rest of the session — the Google SDK spends some thirty seconds retrying the 429 by itself before the fallback gets control, and paying that once a night rather than once a set is the whole point of remembering. Restart to ask for grounding again, which is also how a newly enabled billing account is picked up. Open models served through the same API — `gemma-4-31b-it` — do not support the tool at all and take the same ungrounded path.
 
 ### Session memory
 

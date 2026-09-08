@@ -20,7 +20,7 @@ logger = logging.getLogger(__name__)
 
 # Constants
 DEFAULT_MODE = "google"
-DEFAULT_GOOGLE_MODEL = "gemini-3.5-flash"
+DEFAULT_GOOGLE_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_LOCAL_MODEL = "llama3.1"
 HTTP_TIMEOUT = 240  # seconds — max wait for LLM server response
 
@@ -37,6 +37,14 @@ DEFAULT_THINKING_LEVEL = "minimal"
 # served through the same API (Gemma) do not support it; the call degrades to
 # an ungrounded one rather than failing.
 GOOGLE_SEARCH_TOOL = {"google_search": {}}
+
+# True once Google Search has answered 429 to a grounded call. The tool is
+# metered apart from the model — the free tier runs out of it long before the
+# model's own quota, and the AI Studio dashboard shows none of that — so asking
+# again on the next set would only buy the SDK's own retry stall before the
+# same fallback. A restart clears it, which is also what picks up a newly
+# enabled billing account.
+_grounding_out_of_quota = False
 
 
 def process_with_llm(songs: List[Dict[str, str]]) -> None:
@@ -175,10 +183,12 @@ def _llm_google(
         logger.error("GOOGLE_AI_STUDIO_API_KEY not found in environment. Please set it to use Google LLM.")
         return None
 
+    grounded = search_grounding and not _grounding_out_of_quota
+
     logger.info(
         "Sending request to Google (%s%s)...",
         model,
-        ", grounded" if search_grounding else "",
+        ", grounded" if grounded else "",
     )
     client_kwargs = {
         "model": model,
@@ -189,7 +199,7 @@ def _llm_google(
     if thinking_level:
         client_kwargs["thinking_level"] = thinking_level
 
-    invoke_kwargs = {"tools": [GOOGLE_SEARCH_TOOL]} if search_grounding else {}
+    invoke_kwargs = {"tools": [GOOGLE_SEARCH_TOOL]} if grounded else {}
 
     response = _invoke_google(model, client_kwargs, prompt, invoke_kwargs)
     content = _extract_text(getattr(response, "content", response))
@@ -208,20 +218,31 @@ def _invoke_google(
     Grounding goes first and reasoning second: an ungrounded commentary is
     still a commentary, while no answer at all leaves the set in silence.
     """
+    global _grounding_out_of_quota
+
     while True:
         try:
             return ChatGoogleGenerativeAI(**client_kwargs).invoke(prompt, **invoke_kwargs)
         except Exception as e:
-            if not _is_unsupported_parameter_error(e):
+            unsupported = _is_unsupported_parameter_error(e)
+            out_of_quota = _is_quota_error(e)
+            if not unsupported and not out_of_quota:
                 raise
             if invoke_kwargs.pop("tools", None) is not None:
+                if out_of_quota:
+                    # Only the tool is given up on. Shedding `thinking_level`
+                    # next would buy nothing against a quota and would spend
+                    # another request to find that out.
+                    _grounding_out_of_quota = True
                 logger.warning(
-                    "Model %s rejected Google Search grounding (%s). "
+                    "Model %s %s (%s). "
                     "Retrying ungrounded — facts will come from training data only.",
                     model,
+                    "has no Google Search quota left" if out_of_quota
+                    else "rejected Google Search grounding",
                     e,
                 )
-            elif client_kwargs.pop("thinking_level", None) is not None:
+            elif unsupported and client_kwargs.pop("thinking_level", None) is not None:
                 logger.warning(
                     "Model %s rejected thinking_level (%s). Retrying without it.",
                     model,
@@ -241,6 +262,20 @@ def _is_unsupported_parameter_error(error: Exception) -> bool:
     """
     message = str(error).lower()
     return "invalid_argument" in message or "not supported" in message
+
+
+def _is_quota_error(error: Exception) -> bool:
+    """
+    True when the API refused the request because a quota is exhausted.
+
+    On the free tier this is nearly always Google Search rather than the model:
+    the tool has a budget of its own, and a grounded call fails with it long
+    before the model's requests-per-day run out.
+    """
+    message = str(error).lower()
+    return "resource_exhausted" in message or (
+        "429" in message and "quota" in message
+    )
 
 
 def _extract_text(content) -> str:
