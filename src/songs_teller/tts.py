@@ -19,6 +19,13 @@ from google.cloud import texttospeech
 from google.oauth2 import service_account
 
 from songs_teller.config import config
+from songs_teller.language import get_language, resolve_google_voice
+from songs_teller.text_prep import (
+    apply_respellings,
+    flatten_paragraphs,
+    ipa_entries_for,
+    sanitize_for_tts,
+)
 from songs_teller.utils import get_config_path, get_project_root
 
 # Constants
@@ -28,6 +35,26 @@ GOOGLE_TTS_MAX_BYTES = 4500  # Leave margin below 5000 byte limit
 LOCAL_TTS_LONG_TEXT_THRESHOLD = 3000
 AUDIO_POLL_INTERVAL = 0.1  # seconds
 HTTP_TIMEOUT = 240  # seconds — max wait for TTS server response
+# Chunk boundaries reset the engine's prosody; a short silence turns the seam
+# into something that reads as a breath instead of a glitch.
+SILENCE_BETWEEN_CHUNKS_MS = 120
+# Chirp 3 HD voices take a `markup` field with context-aware [pause] tags and
+# ignore SSML entirely.
+CHIRP3_MARKER = "chirp3-hd"
+
+
+def prepare_text_for_speech(text: str) -> str:
+    """
+    Clean LLM prose and apply the pronunciation lexicon before synthesis.
+
+    Args:
+        text: Raw text from the LLM
+
+    Returns:
+        Text ready to hand to a speech engine
+    """
+    language = get_language()
+    return apply_respellings(sanitize_for_tts(text, language), language=language)
 
 
 def speak_text(text: str) -> None:
@@ -95,9 +122,9 @@ def synthesize_audio_google(text: str, output_path: str) -> bool:
     """
     try:
         google_config = config.get("google", {})
-        voice_name = google_config.get("tts_voice", "en-US-Neural2-D")
-        language_code = google_config.get("tts_language_code", "en-US")
+        voice_name, language_code = resolve_google_voice(google_config)
         tts_key_path = google_config.get("tts_key_path")
+        tts_options = google_config.get("tts_options", {})
 
         if not tts_key_path:
             logger.error("google.tts_key_path not set in config.json.")
@@ -119,12 +146,15 @@ def synthesize_audio_google(text: str, output_path: str) -> bool:
             language_code=language_code,
             name=voice_name,
         )
-        audio_config = texttospeech.AudioConfig(
-            audio_encoding=texttospeech.AudioEncoding.LINEAR16,
-        )
+        audio_config = _build_google_audio_config(tts_options, voice_name)
+
+        text = prepare_text_for_speech(text)
+        pronunciations = _build_custom_pronunciations(text)
 
         chunks = _split_text_for_tts(text, GOOGLE_TTS_MAX_BYTES)
-        audio_parts = _synthesize_chunks(client, chunks, voice, audio_config)
+        audio_parts = _synthesize_chunks(
+            client, chunks, voice, audio_config, voice_name, pronunciations
+        )
 
         _concatenate_audio_parts(audio_parts, output_path)
 
@@ -136,26 +166,160 @@ def synthesize_audio_google(text: str, output_path: str) -> bool:
         return False
 
 
-def _synthesize_chunks(client, chunks: List[str], voice, audio_config) -> List[bytes]:
-    """Synthesize multiple text chunks and return audio parts."""
+def _is_chirp3(voice_name: str) -> bool:
+    """True for Chirp 3 HD voices, which take markup instead of SSML."""
+    return CHIRP3_MARKER in (voice_name or "").lower()
+
+
+def _resolve_audio_encoding(response_format: str):
+    """Map the configured response_format to a Google audio encoding."""
+    encodings = {
+        "wav": texttospeech.AudioEncoding.LINEAR16,
+        "linear16": texttospeech.AudioEncoding.LINEAR16,
+        "mp3": texttospeech.AudioEncoding.MP3,
+        "ogg": texttospeech.AudioEncoding.OGG_OPUS,
+        "opus": texttospeech.AudioEncoding.OGG_OPUS,
+    }
+    key = (response_format or "wav").lower()
+    if key not in encodings:
+        logger.warning(
+            "Unknown response_format %r — falling back to wav. Supported: %s.",
+            response_format,
+            ", ".join(sorted(encodings)),
+        )
+    return encodings.get(key, texttospeech.AudioEncoding.LINEAR16)
+
+
+def _build_google_audio_config(tts_options: dict, voice_name: str):
+    """
+    Build the AudioConfig, forwarding only the options that were configured.
+
+    Leaving a field unset lets the voice use its own native default, which is
+    what we want for anything the user has not deliberately tuned.
+    """
+    kwargs = {
+        "audio_encoding": _resolve_audio_encoding(tts_options.get("response_format"))
+    }
+
+    speaking_rate = tts_options.get("speaking_rate")
+    if speaking_rate:
+        kwargs["speaking_rate"] = float(speaking_rate)
+
+    volume_gain_db = tts_options.get("volume_gain_db")
+    if volume_gain_db:
+        kwargs["volume_gain_db"] = float(volume_gain_db)
+
+    sample_rate_hertz = tts_options.get("sample_rate_hertz")
+    if sample_rate_hertz:
+        kwargs["sample_rate_hertz"] = int(sample_rate_hertz)
+
+    effects_profile_id = tts_options.get("effects_profile_id")
+    if effects_profile_id:
+        kwargs["effects_profile_id"] = list(effects_profile_id)
+
+    pitch = tts_options.get("pitch")
+    if pitch:
+        if _is_chirp3(voice_name):
+            logger.warning("Chirp 3 HD voices do not support 'pitch' — ignoring it.")
+        else:
+            kwargs["pitch"] = float(pitch)
+
+    return texttospeech.AudioConfig(**kwargs)
+
+
+def _build_custom_pronunciations(text: str):
+    """Build the CustomPronunciations for the lexicon phrases present in text."""
+    entries = ipa_entries_for(text)
+    if not entries:
+        return None
+
+    encoding = texttospeech.CustomPronunciationParams.PhoneticEncoding
+    logger.info("Applying %d custom pronunciation(s).", len(entries))
+    return texttospeech.CustomPronunciations(
+        pronunciations=[
+            texttospeech.CustomPronunciationParams(
+                phrase=phrase,
+                phonetic_encoding=encoding.PHONETIC_ENCODING_IPA,
+                pronunciation=ipa,
+            )
+            for phrase, ipa in entries
+        ]
+    )
+
+
+def _build_synthesis_input(chunk: str, voice_name: str, pronunciations, use_markup: bool):
+    """Build the SynthesisInput for one chunk."""
+    if use_markup and _is_chirp3(voice_name):
+        # Paragraph breaks become context-aware pauses instead of vanishing.
+        kwargs = {"markup": chunk.replace("\n\n", " [pause] ").replace("\n", " ")}
+    else:
+        kwargs = {"text": chunk}
+
+    if pronunciations is not None:
+        kwargs["custom_pronunciations"] = pronunciations
+
+    return texttospeech.SynthesisInput(**kwargs)
+
+
+def _synthesize_chunks(
+    client,
+    chunks: List[str],
+    voice,
+    audio_config,
+    voice_name: str = "",
+    pronunciations=None,
+) -> List[bytes]:
+    """
+    Synthesize multiple text chunks and return audio parts.
+
+    Markup and custom pronunciations are not accepted by every voice and
+    locale — Google documents custom pronunciations as rolling out from en-US —
+    so the first rejection downgrades the request to plain text for the whole
+    run rather than failing the narration.
+    """
     audio_parts = []
+    use_markup = True
+
     for i, chunk in enumerate(chunks):
         if len(chunks) > 1:
             chunk_size = len(chunk.encode("utf-8"))
             logger.info("Processing chunk %d/%d (%d bytes)...", i + 1, len(chunks), chunk_size)
 
-        synthesis_input = texttospeech.SynthesisInput(text=chunk)
-        response = client.synthesize_speech(
-            input=synthesis_input, voice=voice, audio_config=audio_config
-        )
+        try:
+            response = client.synthesize_speech(
+                input=_build_synthesis_input(chunk, voice_name, pronunciations, use_markup),
+                voice=voice,
+                audio_config=audio_config,
+            )
+        except Exception as e:
+            if not (use_markup or pronunciations):
+                raise
+            logger.warning(
+                "Synthesis rejected (%s). Retrying as plain text without custom "
+                "pronunciations.",
+                e,
+            )
+            use_markup = False
+            pronunciations = None
+            response = client.synthesize_speech(
+                input=_build_synthesis_input(chunk, voice_name, None, False),
+                voice=voice,
+                audio_config=audio_config,
+            )
+
         audio_parts.append(response.audio_content)
     return audio_parts
 
 
-def _concatenate_audio_parts(audio_parts: List[bytes], output_path: str) -> None:
+def _concatenate_audio_parts(
+    audio_parts: List[bytes],
+    output_path: str,
+    silence_ms: int = SILENCE_BETWEEN_CHUNKS_MS,
+) -> None:
     """
     Write audio parts to file. When multiple WAV chunks are present, merges
-    them via the wave module so the result has a single valid RIFF header.
+    them via the wave module so the result has a single valid RIFF header,
+    separated by a short silence so the seams do not sound like cuts.
     Falls back to raw concatenation if the wave module cannot parse the data.
     """
     if len(audio_parts) == 1:
@@ -167,16 +331,28 @@ def _concatenate_audio_parts(audio_parts: List[bytes], output_path: str) -> None
         buffers = [io.BytesIO(part) for part in audio_parts]
         with open(output_path, "wb") as out_file:
             with wave.open(out_file, "wb") as out_wav:
+                silence = b""
                 for i, buf in enumerate(buffers):
                     with wave.open(buf, "rb") as in_wav:
                         if i == 0:
                             out_wav.setparams(in_wav.getparams())
+                            silence = _silence_frames(in_wav, silence_ms)
+                        else:
+                            out_wav.writeframes(silence)
                         out_wav.writeframes(in_wav.readframes(in_wav.getnframes()))
     except wave.Error:
         logger.warning("WAV merge failed, falling back to raw concatenation.")
         with open(output_path, "wb") as f:
             for part in audio_parts:
                 f.write(part)
+
+
+def _silence_frames(wav_reader, silence_ms: int) -> bytes:
+    """Build silent PCM frames matching a WAV reader's format."""
+    if silence_ms <= 0:
+        return b""
+    frame_count = int(wav_reader.getframerate() * silence_ms / 1000)
+    return b"\x00" * (frame_count * wav_reader.getsampwidth() * wav_reader.getnchannels())
 
 
 def _split_text_for_tts(text: str, max_bytes: int) -> List[str]:
@@ -263,7 +439,7 @@ def synthesize_audio_local(text: str, output_path: str) -> bool:
             logger.warning("Local TTS URL not configured in config.local.tts_api_url")
             return False
 
-        text = _sanitize_text(text)
+        text = flatten_paragraphs(prepare_text_for_speech(text))
         tts_url = _adjust_url_for_long_text(tts_url, len(text))
 
         logger.info("Synthesizing audio via %s...", tts_url)
@@ -282,16 +458,6 @@ def synthesize_audio_local(text: str, output_path: str) -> bool:
     except Exception as e:
         logger.error("Error in local TTS: %s", e)
         return False
-
-
-def _sanitize_text(text: str) -> str:
-    """Sanitize text for TTS by removing formatting and cleaning up."""
-    # Remove text between '=' chars (e.g. === Headers ===)
-    text = re.sub(r"=+.*?=+", " ", text, flags=re.DOTALL)
-    # Remove newlines and replace double quotes
-    text = text.replace("\n", " ").replace('"', "'").strip()
-    # Clean up extra spaces
-    return re.sub(r"\s+", " ", text).strip()
 
 
 def _adjust_url_for_long_text(url: str, text_length: int) -> str:

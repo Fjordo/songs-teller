@@ -358,10 +358,33 @@ class TestConcatenateAudioParts:
         chunk2 = self._make_wav_bytes(75)
         output = str(tmp_path / "merged.wav")
 
-        tts._concatenate_audio_parts([chunk1, chunk2], output)
+        tts._concatenate_audio_parts([chunk1, chunk2], output, silence_ms=0)
 
         with wave.open(output, "rb") as w:
             assert w.getnframes() == 125  # 50 + 75
+
+    def test_silence_inserted_between_chunks(self, tmp_path):
+        """A short silence separates merged chunks so the seam is not a cut."""
+        chunk1 = self._make_wav_bytes(50)
+        chunk2 = self._make_wav_bytes(75)
+        output = str(tmp_path / "merged.wav")
+
+        tts._concatenate_audio_parts([chunk1, chunk2], output, silence_ms=100)
+
+        silence_frames = int(22050 * 100 / 1000)
+        with wave.open(output, "rb") as w:
+            assert w.getnframes() == 125 + silence_frames
+
+    def test_silence_only_between_chunks_not_at_the_end(self, tmp_path):
+        """Three chunks get two silences, not three."""
+        chunks = [self._make_wav_bytes(10) for _ in range(3)]
+        output = str(tmp_path / "merged.wav")
+
+        tts._concatenate_audio_parts(chunks, output, silence_ms=100)
+
+        silence_frames = int(22050 * 100 / 1000)
+        with wave.open(output, "rb") as w:
+            assert w.getnframes() == 30 + 2 * silence_frames
 
     def test_multiple_chunks_fallback_on_invalid_wav(self, tmp_path):
         """Falls back to raw concatenation when chunks are not valid WAV."""
@@ -470,3 +493,178 @@ class TestPlayAndDelete:
         finally:
             if os.path.exists(temp_path):
                 os.remove(temp_path)
+
+
+class TestVoiceControls:
+    """Tests for the Google voice/audio configuration."""
+
+    @pytest.mark.parametrize(
+        "voice_name, expected",
+        [
+            ("it-IT-Chirp3-HD-Charon", True),
+            ("en-US-Chirp3-HD-Kore", True),
+            ("it-IT-Neural2-A", False),
+            ("", False),
+            (None, False),
+        ],
+    )
+    def test_chirp3_detection(self, voice_name, expected):
+        assert tts._is_chirp3(voice_name) is expected
+
+    def test_speaking_rate_forwarded(self):
+        cfg = tts._build_google_audio_config({"speaking_rate": 1.15}, "it-IT-Neural2-A")
+        assert cfg.speaking_rate == pytest.approx(1.15)
+
+    def test_unset_options_are_left_at_native_defaults(self):
+        cfg = tts._build_google_audio_config({}, "it-IT-Neural2-A")
+        assert cfg.speaking_rate == 0.0
+        assert cfg.pitch == 0.0
+
+    def test_pitch_kept_for_classic_voices(self):
+        cfg = tts._build_google_audio_config({"pitch": -2.0}, "it-IT-Neural2-A")
+        assert cfg.pitch == pytest.approx(-2.0)
+
+    def test_pitch_dropped_for_chirp3(self):
+        """Chirp 3 HD rejects pitch, so it must never reach the request."""
+        cfg = tts._build_google_audio_config({"pitch": -2.0}, "it-IT-Chirp3-HD-Charon")
+        assert cfg.pitch == 0.0
+
+    def test_effects_profile_forwarded(self):
+        cfg = tts._build_google_audio_config(
+            {"effects_profile_id": ["headphone-class-device"]}, "it-IT-Neural2-A"
+        )
+        assert list(cfg.effects_profile_id) == ["headphone-class-device"]
+
+
+class TestSynthesisInput:
+    """Tests for _build_synthesis_input."""
+
+    def test_classic_voice_gets_plain_text(self):
+        result = tts._build_synthesis_input("Ciao.", "it-IT-Neural2-A", None, True)
+        assert result.text == "Ciao."
+        assert not result.markup
+
+    def test_chirp3_gets_markup_with_pauses(self):
+        result = tts._build_synthesis_input(
+            "Primo blocco.\n\nSecondo blocco.", "it-IT-Chirp3-HD-Charon", None, True
+        )
+        assert result.markup == "Primo blocco. [pause] Secondo blocco."
+        assert not result.text
+
+    def test_markup_disabled_falls_back_to_text(self):
+        result = tts._build_synthesis_input(
+            "Primo.\n\nSecondo.", "it-IT-Chirp3-HD-Charon", None, False
+        )
+        assert result.text == "Primo.\n\nSecondo."
+        assert not result.markup
+
+    def test_pronunciations_attached(self):
+        pronunciations = tts.texttospeech.CustomPronunciations(
+            pronunciations=[
+                tts.texttospeech.CustomPronunciationParams(
+                    phrase="Radiohead",
+                    phonetic_encoding=(
+                        tts.texttospeech.CustomPronunciationParams.PhoneticEncoding.PHONETIC_ENCODING_IPA
+                    ),
+                    pronunciation="ˈreɪdioʊhɛd",
+                )
+            ]
+        )
+        result = tts._build_synthesis_input(
+            "Radiohead.", "it-IT-Neural2-A", pronunciations, False
+        )
+        assert result.custom_pronunciations.pronunciations[0].phrase == "Radiohead"
+
+
+class TestSynthesizeChunksFallback:
+    """Tests for the plain-text fallback in _synthesize_chunks."""
+
+    def _client(self, failures):
+        """A client that raises for the first `failures` calls, then succeeds."""
+        client = MagicMock()
+        calls = {"n": 0}
+
+        def synthesize_speech(**kwargs):
+            calls["n"] += 1
+            if calls["n"] <= failures:
+                raise ValueError("Voice does not support this input")
+            response = MagicMock()
+            response.audio_content = b"audio"
+            return response
+
+        client.synthesize_speech.side_effect = synthesize_speech
+        return client
+
+    def test_retries_as_plain_text_after_rejection(self):
+        client = self._client(failures=1)
+        parts = tts._synthesize_chunks(
+            client, ["Ciao."], None, None, "it-IT-Chirp3-HD-Charon", None
+        )
+
+        assert parts == [b"audio"]
+        assert client.synthesize_speech.call_count == 2
+        retry_input = client.synthesize_speech.call_args[1]["input"]
+        assert retry_input.text == "Ciao."
+        assert not retry_input.markup
+
+    def test_fallback_applies_to_the_remaining_chunks(self):
+        """Once downgraded, later chunks go out as plain text without retrying."""
+        client = self._client(failures=1)
+        tts._synthesize_chunks(
+            client, ["Uno.", "Due.", "Tre."], None, None, "it-IT-Chirp3-HD-Charon", None
+        )
+
+        # 2 calls for the first chunk (fail + retry), then 1 each.
+        assert client.synthesize_speech.call_count == 4
+
+    def test_second_failure_propagates(self):
+        """A failure with nothing left to downgrade is a real error."""
+        client = self._client(failures=2)
+        with pytest.raises(ValueError):
+            tts._synthesize_chunks(
+                client, ["Ciao."], None, None, "it-IT-Chirp3-HD-Charon", None
+            )
+
+
+class TestPrepareTextForSpeech:
+    """Tests for prepare_text_for_speech."""
+
+    @patch("songs_teller.tts.apply_respellings")
+    @patch("songs_teller.tts.get_language")
+    def test_sanitizes_then_respells_in_the_active_language(
+        self, mock_get_language, mock_respell
+    ):
+        mock_get_language.return_value = "it"
+        mock_respell.side_effect = lambda text, language=None: text
+
+        result = tts.prepare_text_for_speech("Un pezzo **enorme** feat. Bowie.")
+
+        assert result == "Un pezzo enorme featuring Bowie."
+        assert mock_respell.call_args[1]["language"] == "it"
+
+
+class TestAudioEncoding:
+    """Tests for _resolve_audio_encoding."""
+
+    @pytest.mark.parametrize(
+        "response_format, expected",
+        [
+            ("wav", "LINEAR16"),
+            ("WAV", "LINEAR16"),
+            ("linear16", "LINEAR16"),
+            ("mp3", "MP3"),
+            ("ogg", "OGG_OPUS"),
+            (None, "LINEAR16"),
+            ("flac", "LINEAR16"),
+        ],
+    )
+    def test_format_maps_to_encoding(self, response_format, expected):
+        encoding = tts._resolve_audio_encoding(response_format)
+        assert encoding.name == expected
+
+    def test_audio_config_honours_the_format(self):
+        """A .mp3 file must actually contain MP3, not WAV bytes."""
+        cfg = tts._build_google_audio_config(
+            {"response_format": "mp3"}, "it-IT-Chirp3-HD-Charon"
+        )
+        assert cfg.audio_encoding.name == "MP3"

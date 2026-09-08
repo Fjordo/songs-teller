@@ -8,10 +8,14 @@
 - **Session management** — tracks start time, duration, and song history; detects duplicates
 - **AI commentary** — generates radio DJ-style narration using Google Gemini or local Ollama
 - **Text-to-Speech** — synthesises audio via Google Cloud TTS or a Chatterbox-compatible service
+- **Italian or English** — one `language` setting picks the prompt, the voice and the text rules
+- **Narration length** — `short` (~15 s), `medium` (~30 s) or `long` (~45 s), which also bounds generation time
+- **Speech-ready text** — markdown, emoji and abbreviations are stripped or expanded before synthesis
+- **Pronunciation lexicon** — teach the voice how to say "Radiohead" instead of reading it letter by letter
 - **Async processing** — session resets return immediately; LLM + TTS run in the background
 - **Audio buffering** — pre-generates commentary for the next session while the current one is playing
 - **Optional authentication** — protect the API with a static key via `API_KEY` env variable
-- **Customisable prompt** — edit `config/prompt.txt` to change the AI persona and style
+- **Customisable prompt** — edit `config/prompt.it.txt` to change the AI persona and style
 
 ## Architecture
 
@@ -32,8 +36,10 @@ songs-teller/
 │   └── audio/
 │       └── opening.mp3          # optional intro audio clip
 ├── config/
-│   ├── config.json              # main configuration (mode, models, voices…)
-│   ├── prompt.txt               # LLM instruction template
+│   ├── config.json              # main configuration (mode, language, models, voices…)
+│   ├── prompt.it.txt            # LLM instruction template — Italian
+│   ├── prompt.txt               # LLM instruction template — English
+│   ├── pronunciations.json      # pronunciation lexicon for artist names
 │   └── .env.example             # environment variables template
 ├── data/
 │   └── sessions/                # saved session JSON files (gitignored)
@@ -50,7 +56,10 @@ songs-teller/
 │       ├── api.py               # Flask app factory + main() entry point
 │       ├── routes.py            # API route handlers
 │       ├── config.py            # configuration loader
-│       ├── llm.py               # LLM integration (Google / Ollama)
+│       ├── language.py          # language profiles → prompt file, voice, locale
+│       ├── narration.py         # prompt building and length budgets
+│       ├── text_prep.py         # track cleanup, TTS sanitization, pronunciations
+│       ├── llm.py               # LLM provider dispatch (Google / Ollama)
 │       ├── tts.py               # TTS integration (Google / Chatterbox)
 │       └── utils.py             # shared helpers
 ├── tests/
@@ -119,18 +128,26 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 ```json
 {
     "mode": "google",
+    "language": "it",
+    "narration_length": "medium",
     "google": {
-        "llm_model": "gemma-4-31b-it",
+        "llm_model": "gemini-3.5-flash",
         "tts_key_path": "your-service-account.json",
-        "tts_voice": "en-US-Neural2-D",
-        "tts_language_code": "en-US"
+        "voices": {
+            "it": { "tts_voice": "it-IT-Chirp3-HD-Charon", "tts_language_code": "it-IT" },
+            "en": { "tts_voice": "en-US-Chirp3-HD-Charon", "tts_language_code": "en-US" }
+        },
+        "tts_options": {
+            "response_format": "wav",
+            "speaking_rate": 1.0,
+            "volume_gain_db": 0.0
+        }
     },
     "local": {
         "llm_api_url": "http://localhost:11434",
         "llm_model": "llama3.1",
         "tts_api_url": "http://localhost:4123/v1/audio/speech"
     },
-    "prompt_file": "prompt.txt",
     "play_audio": true,
     "save_session": false,
     "buffer_audio": false,
@@ -138,9 +155,42 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 }
 ```
 
+| Key | Description |
+| --- | ----------- |
+| `language` | `it` or `en`. Picks the prompt file, the Google voice and the abbreviation rules. |
+| `narration_length` | `short` (~15 s, 40 words), `medium` (~30 s, 80 words) or `long` (~45 s, 120 words). Also caps the model's output tokens, so a shorter setting means a shorter wait between sets. |
+| `google.thinking_level` | `minimal` (default), `low`, `medium` or `high`. See the note below. |
+| `google.voices.<lang>` | The voice and locale used for that language. Omit it to take the built-in default from `language.py`. |
+| `google.tts_options` | Passed to Google TTS. `speaking_rate` (0.25–2.0) and `volume_gain_db` are the useful knobs; `pitch` is dropped for Chirp 3 HD voices, which do not support it. |
+| `prompt_file` | Optional. Overrides the language's prompt, for a custom persona. |
+
+> **Reasoning models and `thinking_level`.** Some models reason before answering, and a narration-sized token budget is small enough that they can spend all of it thinking and return nothing at all — an empty commentary and a silent session. `gemma-4-31b-it` does exactly this: 497 reasoning tokens, `finish_reason: MAX_TOKENS`, no answer. `thinking_level: "minimal"` keeps the model on the answer, which is also what you want for latency, since the wait between sets is the part a DJ actually feels. Note that `gemma-4-31b-it` rejects the older `thinking_budget` parameter outright (`400 INVALID_ARGUMENT`); `thinking_level` is the one it accepts. Models that support neither are retried automatically without the setting.
+
 #### 3. Google Cloud credentials (Google mode only)
 
 Place the service account JSON file in `config/` and set its name in `config.json` under `google.tts_key_path`.
+
+### Speech quality
+
+The commentary is written by a model and read by a machine, so the text is prepared before synthesis: markdown, emoji and `=== banners ===` are stripped, em dashes become commas, `feat.` / `&` / `%` are spelled out, and bullet lists get the punctuation they need to be read as separate sentences. Tagging noise from the DJ software — `(Remastered 2011)`, `- Radio Edit`, `(Official Video)` — is removed from the track list before it ever reaches the model.
+
+Names remain the hard part: an Italian voice reading "Radiohead" with Italian vowels does not sound like the band. `config/pronunciations.json` fixes that:
+
+```json
+{
+  "language": "it",
+  "mode": "respell",
+  "entries": {
+    "Radiohead": { "respell": "Reidio Hed", "ipa": "ˈreɪdioʊhɛd" }
+  }
+}
+```
+
+- **`respell`** (default) replaces the phrase in the text with a phonetic spelling in the target language. It works with every voice and backend, because the engine only ever sees ordinary text. Check the entries by ear and adjust — accented vowels mark the stressed syllable.
+- **`ipa`** sends the phrase to Google as a custom pronunciation instead. It is more precise, but Google documents custom pronunciations as rolling out from `en-US`, and the local Chatterbox backend ignores them. If the API rejects the request it automatically falls back to plain text, so nothing is lost either way.
+- **`off`** disables the lexicon.
+
+A lexicon that declares a `language` is skipped when another one is active — an Italian respelling read by an English voice would be worse than the original.
 
 ## Usage
 
@@ -192,6 +242,31 @@ pytest
 # With coverage report
 pytest --cov=songs_teller --cov-report=html
 ```
+
+### Choosing a model
+
+`tests/test_model_benchmark.py` measures the candidate models on the real narration prompt, so the choice rests on numbers rather than on the release notes. It is deselected by default — it calls the live API, needs `GOOGLE_AI_STUDIO_API_KEY` and spends free-tier quota — so run it explicitly when a new model ships or when the wait between sets starts to hurt:
+
+```bash
+pytest -m benchmark -s
+```
+
+`-s` shows the comparison table and each model's narration. What the test asserts is the contract every candidate must meet: it answers, it respects the word budget, and its text survives the speech pipeline with no markdown or emoji left in it. Which model reads *best* is a judgement call left to you. Override the candidate list with a comma-separated variable:
+
+```bash
+SONGS_TELLER_BENCH_MODELS=gemini-3.5-flash,gemma-4-31b-it pytest -m benchmark -s
+```
+
+Measured over several runs on the same two songs and a `medium` budget:
+
+| Model | Latency | Words | Notes |
+| --- | --- | --- | --- |
+| `gemini-3.1-flash-lite` | 2.1–3.3 s | 80–82 | has dropped apostrophes in Italian ("c era", "un icona") |
+| `gemini-3.5-flash` | 2.7–3.2 s | 77–80 | real anecdotes, correct Italian — the current default |
+| `gemini-3.5-flash-lite` | 2.5–2.8 s | 83–85 | content quality varies run to run |
+| `gemma-4-31b-it` | 15–43 s | 74–77 | reasoning model, generic, no search grounding |
+
+Latency is worth sampling more than once: the Flash models land within a few tenths of a second of each other every time, while `gemma-4-31b-it` has ranged from 15 s to 43 s across runs and returned a `500` on three separate occasions. Content quality varies between runs too, so read the narrations, not just the table.
 
 ## Documentation
 

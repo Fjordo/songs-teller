@@ -6,6 +6,15 @@ Be brief in your coverage and don’t go into details about the songs if they ar
 If there's a common theme or artist connection, mention it.
 Keep it cool and casual, like a radio DJ wrapping up a set.
 
+LENGTH: the text must take about {target_seconds} seconds to read aloud, so at most {max_words} words. Respect this limit — it matters more than anything except accuracy.
+
+The text will be read by a speech synthesiser, so:
+- Write flowing prose: no bullet lists, headings or emoji.
+- No bold, italics or any other formatting — plain text only.
+- No abbreviations or symbols: write "and" instead of "&", "featuring" instead of "feat.", and spell out acronyms.
+- Short sentences and generous punctuation: that is what gives the reading its rhythm.
+- Separate blocks of speech with a blank line where a pause belongs.
+
 IMPORTANT: Provide ONLY the spoken commentary. Do NOT includes headers, titles, or intro text like "Here is the summary". just the raw text I should read on air.
 
 Here are the songs played:

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "songs-teller"
-version = "1.5.1"
+version = "1.6.0"
 description = "An intelligent audio session tracker and analyzer"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -63,3 +63,10 @@ testpaths = ["tests"]
 python_files = "test_*.py"
 python_classes = "Test*"
 python_functions = "test_*"
+# The benchmark calls the live Gemini API — it needs a key, spends free-tier
+# quota and takes about a minute, so it stays out of the default run and CI.
+# Run it with: pytest -m benchmark -s
+addopts = "-m 'not benchmark'"
+markers = [
+    "benchmark: live Gemini API calls comparing models (deselected by default)",
+]

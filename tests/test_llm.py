@@ -239,3 +239,175 @@ class TestForceUnloadModel:
         result = llm.force_unload_model("http://localhost:11434", "llama3.1")
 
         assert result is False
+
+
+class TestSafePrint:
+    """Tests for _safe_print."""
+
+    def test_plain_text_printed(self, capsys):
+        llm._safe_print("Ciao a tutti.")
+        assert capsys.readouterr().out == "Ciao a tutti.\n"
+
+    def test_unencodable_characters_do_not_raise(self, monkeypatch):
+        """A cp1252 console must not kill the narration over an emoji."""
+        printed = {}
+        calls = {"n": 0}
+
+        def fake_print(text):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise UnicodeEncodeError("charmap", text, 0, 1, "boom")
+            printed["text"] = text
+
+        monkeypatch.setattr("builtins.print", fake_print)
+        monkeypatch.setattr(llm.sys, "stdout", MagicMock(encoding="cp1252"))
+
+        llm._safe_print("Che disco \U0001f525")
+
+        assert "Che disco" in printed["text"]
+
+
+class TestExtractText:
+    """Tests for _extract_text."""
+
+    def test_plain_string(self):
+        assert llm._extract_text("Ciao a tutti.") == "Ciao a tutti."
+
+    def test_thinking_blocks_are_dropped(self):
+        """A reasoning model's scratchpad must never reach the speaker."""
+        content = [
+            {"type": "thinking", "thinking": "Let me plan the answer..."},
+            {"type": "text", "text": "Che viaggio tra le icone del pop."},
+        ]
+        assert llm._extract_text(content) == "Che viaggio tra le icone del pop."
+
+    def test_multiple_text_blocks_joined(self):
+        content = [
+            {"type": "text", "text": "Prima parte."},
+            {"type": "text", "text": "Seconda parte."},
+        ]
+        assert llm._extract_text(content) == "Prima parte. Seconda parte."
+
+    def test_only_thinking_yields_empty(self):
+        content = [{"type": "thinking", "thinking": "..."}]
+        assert llm._extract_text(content) == ""
+
+    def test_list_of_strings(self):
+        assert llm._extract_text(["Uno.", "Due."]) == "Uno. Due."
+
+
+class TestThinkingLevel:
+    """Tests for the reasoning-effort plumbing."""
+
+    @patch("songs_teller.llm.os.environ.get")
+    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
+    def test_thinking_level_passed_to_the_client(self, mock_chat_class, mock_env_get):
+        mock_env_get.return_value = "test_api_key"
+        mock_chat_class.return_value.invoke.return_value = MagicMock(
+            content="Test response"
+        )
+
+        llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal")
+
+        assert mock_chat_class.call_args[1]["thinking_level"] == "minimal"
+        assert mock_chat_class.call_args[1]["max_output_tokens"] == 500
+
+    @patch("songs_teller.llm.os.environ.get")
+    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
+    def test_no_thinking_level_when_none(self, mock_chat_class, mock_env_get):
+        mock_env_get.return_value = "test_api_key"
+        mock_chat_class.return_value.invoke.return_value = MagicMock(
+            content="Test response"
+        )
+
+        llm._llm_google("gemini-2.0-flash", "Test prompt", 500, None)
+
+        assert "thinking_level" not in mock_chat_class.call_args[1]
+
+    @patch("songs_teller.llm.os.environ.get")
+    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
+    def test_retries_without_thinking_level_when_rejected(
+        self, mock_chat_class, mock_env_get
+    ):
+        """Models that reject the setting must still produce a commentary."""
+        mock_env_get.return_value = "test_api_key"
+        ok_client = MagicMock()
+        ok_client.invoke.return_value = MagicMock(content="Test response")
+
+        failing_client = MagicMock()
+        failing_client.invoke.side_effect = ValueError(
+            "400 INVALID_ARGUMENT: Thinking is not supported for this model."
+        )
+
+        mock_chat_class.side_effect = [failing_client, ok_client]
+
+        result = llm._llm_google("some-model", "Test prompt", 500, "minimal")
+
+        assert result == "Test response"
+        assert mock_chat_class.call_count == 2
+        assert "thinking_level" not in mock_chat_class.call_args_list[1][1]
+
+    @patch("songs_teller.llm.os.environ.get")
+    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
+    def test_failure_without_thinking_level_propagates(
+        self, mock_chat_class, mock_env_get
+    ):
+        mock_env_get.return_value = "test_api_key"
+        mock_chat_class.return_value.invoke.side_effect = ValueError("boom")
+
+        with pytest.raises(ValueError):
+            llm._llm_google("some-model", "Test prompt", 500, None)
+
+
+class TestEmptyResponseDiagnostics:
+    """The budget-exhaustion case must be explained, not swallowed."""
+
+    @patch("songs_teller.llm.os.environ.get")
+    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
+    def test_reasoning_exhaustion_is_logged(self, mock_chat_class, mock_env_get, caplog):
+        mock_env_get.return_value = "test_api_key"
+        response = MagicMock()
+        response.content = [{"type": "thinking", "thinking": "..."}]
+        response.response_metadata = {"finish_reason": "MAX_TOKENS"}
+        response.usage_metadata = {"output_token_details": {"reasoning": 497}}
+        mock_chat_class.return_value.invoke.return_value = response
+
+        with caplog.at_level("ERROR"):
+            result = llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal")
+
+        assert result == ""
+        assert "reasoning" in caplog.text
+        assert "thinking_level" in caplog.text
+
+
+class TestThinkingRetryScope:
+    """The retry must not fire on transient server errors."""
+
+    @patch("songs_teller.llm.os.environ.get")
+    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
+    def test_transient_500_is_not_retried_without_thinking(
+        self, mock_chat_class, mock_env_get
+    ):
+        """Dropping thinking_level on a 500 would let the model think itself mute."""
+        mock_env_get.return_value = "test_api_key"
+        mock_chat_class.return_value.invoke.side_effect = RuntimeError(
+            "500 INTERNAL. Internal error encountered."
+        )
+
+        with pytest.raises(RuntimeError):
+            llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal")
+
+        assert mock_chat_class.call_count == 1
+
+    @pytest.mark.parametrize(
+        "message, expected",
+        [
+            ("400 INVALID_ARGUMENT. Thinking budget is not supported", True),
+            ("Thinking is not supported for this model", True),
+            ("500 INTERNAL. Internal error encountered.", False),
+            ("429 RESOURCE_EXHAUSTED", False),
+            ("Connection timed out", False),
+        ],
+    )
+    def test_error_classification(self, message, expected):
+        assert llm._is_unsupported_parameter_error(Exception(message)) is expected

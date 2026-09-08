@@ -1,0 +1,132 @@
+"""
+Tests for narration shaping — prompt building and length budgets.
+"""
+
+import pytest
+
+from songs_teller import narration
+from songs_teller.config import config
+
+
+@pytest.fixture
+def clean_config():
+    """Run against a config we fully control, then restore the shared one."""
+    snapshot = dict(config)
+    config.clear()
+    yield config
+    config.clear()
+    config.update(snapshot)
+
+
+class TestResolveNarrationLength:
+    """Tests for resolve_narration_length."""
+
+    def test_default_is_medium(self, clean_config):
+        assert narration.resolve_narration_length() == narration.NARRATION_LENGTHS["medium"]
+
+    @pytest.mark.parametrize("name", ["short", "medium", "long"])
+    def test_each_length_resolves(self, clean_config, name):
+        clean_config["narration_length"] = name
+        assert narration.resolve_narration_length() == narration.NARRATION_LENGTHS[name]
+
+    def test_unknown_length_falls_back(self, clean_config):
+        clean_config["narration_length"] = "epic"
+        budget = narration.resolve_narration_length()
+        assert budget == narration.NARRATION_LENGTHS[narration.DEFAULT_NARRATION_LENGTH]
+
+    def test_budgets_grow_with_duration(self):
+        seconds = [narration.NARRATION_LENGTHS[n]["seconds"] for n in ("short", "medium", "long")]
+        words = [narration.NARRATION_LENGTHS[n]["max_words"] for n in ("short", "medium", "long")]
+        assert seconds == sorted(seconds)
+        assert words == sorted(words)
+
+
+class TestFormatSongList:
+    """Tests for format_song_list."""
+
+    def test_tagging_noise_is_stripped(self):
+        songs = [
+            {"artist": "Radiohead", "title": "Karma Police (Remastered 2011)"},
+            {"artist": "Queen", "title": "Bohemian Rhapsody - Official Video"},
+        ]
+        assert narration.format_song_list(songs) == (
+            "- Radiohead - Karma Police\n- Queen - Bohemian Rhapsody"
+        )
+
+    def test_empty_list(self):
+        assert narration.format_song_list([]) == ""
+
+
+class TestBuildPrompt:
+    """Tests for build_prompt."""
+
+    @pytest.fixture
+    def template(self, tmp_path, monkeypatch):
+        path = tmp_path / "prompt.test.txt"
+        path.write_text(
+            "Durata {target_seconds} secondi, max {max_words} parole.\n{songs_list}",
+            encoding="utf-8",
+        )
+        monkeypatch.setattr(narration, "get_config_path", lambda name: path)
+        return path
+
+    def test_all_placeholders_filled(self, clean_config, template, sample_songs):
+        clean_config["narration_length"] = "short"
+        prompt = narration.build_prompt(sample_songs)
+
+        assert "{target_seconds}" not in prompt
+        assert "{max_words}" not in prompt
+        assert "{songs_list}" not in prompt
+        assert "Durata 15 secondi, max 40 parole." in prompt
+        assert "- Pink Floyd - Time" in prompt
+
+    def test_length_changes_the_prompt(self, clean_config, template, sample_songs):
+        clean_config["narration_length"] = "long"
+        prompt = narration.build_prompt(sample_songs)
+        assert "Durata 45 secondi, max 120 parole." in prompt
+
+
+class TestLoadPromptTemplate:
+    """Tests for load_prompt_template."""
+
+    def test_missing_file_returns_default(self, clean_config, tmp_path, monkeypatch):
+        monkeypatch.setattr(
+            narration, "get_config_path", lambda name: tmp_path / "nope.txt"
+        )
+        assert narration.load_prompt_template() == narration.DEFAULT_PROMPT_TEMPLATE
+
+    def test_italian_prompt_is_the_default_language_file(self, clean_config):
+        """The shipped it prompt must exist and carry every placeholder."""
+        clean_config["language"] = "it"
+        template = narration.load_prompt_template()
+        assert "{songs_list}" in template
+        assert "{target_seconds}" in template
+        assert "{max_words}" in template
+
+    def test_english_prompt_carries_the_placeholders_too(self, clean_config):
+        clean_config["language"] = "en"
+        template = narration.load_prompt_template()
+        assert "{songs_list}" in template
+        assert "{target_seconds}" in template
+        assert "{max_words}" in template
+
+
+class TestEnforceLength:
+    """Tests for enforce_length."""
+
+    def test_short_answer_untouched(self, clean_config):
+        clean_config["narration_length"] = "medium"
+        content = "Una frase breve. E un'altra ancora."
+        assert narration.enforce_length(content) == content
+
+    def test_overlong_answer_trimmed_on_a_sentence_boundary(self, clean_config):
+        clean_config["narration_length"] = "short"
+        # short budget is 40 words, tolerance 1.4 -> trims past 56 words.
+        content = " ".join(["Parola di prova numero {}.".format(i) for i in range(40)])
+        result = narration.enforce_length(content)
+
+        assert len(result.split()) <= 56
+        assert result.endswith(".")
+
+    def test_whitespace_is_stripped(self, clean_config):
+        assert narration.enforce_length("  Ciao a tutti.  ") == "Ciao a tutti."

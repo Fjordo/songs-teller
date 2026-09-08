@@ -4,24 +4,31 @@ LLM integration — Google Gemini and local Ollama.
 
 import logging
 import os
+import sys
 from typing import Dict, List, Optional
 
 import requests
 from langchain_google_genai import ChatGoogleGenerativeAI
 
 from songs_teller.config import config
+from songs_teller.narration import build_prompt, enforce_length, resolve_narration_length
 from songs_teller.tts import speak_text
-from songs_teller.utils import get_config_path, normalize_ollama_url
+from songs_teller.utils import normalize_ollama_url
 
 logger = logging.getLogger(__name__)
 
 # Constants
 DEFAULT_MODE = "google"
-DEFAULT_GOOGLE_MODEL = "gemini-2.0-flash"
+DEFAULT_GOOGLE_MODEL = "gemini-3.5-flash"
 DEFAULT_LOCAL_MODEL = "llama3.1"
-DEFAULT_PROMPT_FILE = "prompt.txt"
-DEFAULT_PROMPT_TEMPLATE = "Analyze these songs:\n{songs_list}"
 HTTP_TIMEOUT = 240  # seconds — max wait for LLM server response
+
+# Gemma 4 is a reasoning model: left to itself it spends the whole output
+# budget thinking and never reaches the answer. A DJ hand-off is not a problem
+# that needs deliberation, and the wait between sets is what gets noticed, so
+# thinking is kept to a minimum. Note that this model rejects `thinking_budget`
+# outright — `thinking_level` is the parameter it accepts.
+DEFAULT_THINKING_LEVEL = "minimal"
 
 
 def process_with_llm(songs: List[Dict[str, str]]) -> None:
@@ -39,59 +46,75 @@ def process_with_llm(songs: List[Dict[str, str]]) -> None:
         mode = config.get("mode", DEFAULT_MODE)
         mode_config = config.get(mode, {})
         model = mode_config.get("llm_model", DEFAULT_GOOGLE_MODEL if mode == "google" else DEFAULT_LOCAL_MODEL)
-        prompt_file = config.get("prompt_file", DEFAULT_PROMPT_FILE)
 
-        prompt_template = _load_prompt_template(prompt_file)
-        songs_list_str = _format_song_list(songs)
-        final_prompt = prompt_template.replace("{songs_list}", songs_list_str)
+        narration = resolve_narration_length()
+        final_prompt = build_prompt(songs, narration)
 
-        content = _call_llm(mode, model, mode_config, final_prompt)
+        content = _call_llm(
+            mode, model, mode_config, final_prompt, narration["max_output_tokens"]
+        )
 
         if content:
-            _display_and_speak(content)
+            _display_and_speak(enforce_length(content, narration))
     except Exception as e:
         logger.error("Error in process_with_llm: %s", e)
 
 
-def _load_prompt_template(prompt_file: str) -> str:
-    """Load prompt template from file or return default."""
-    try:
-        prompt_path = get_config_path(prompt_file)
-        if prompt_path.exists():
-            return prompt_path.read_text(encoding="utf-8")
-        logger.warning("Prompt file not found at: %s", prompt_path)
-    except Exception as e:
-        logger.warning("Could not read prompt file: %s", e)
-    return DEFAULT_PROMPT_TEMPLATE
-
-
-def _format_song_list(songs: List[Dict[str, str]]) -> str:
-    """Format list of songs into a string."""
-    return "\n".join([f"- {song['artist']} - {song['title']}" for song in songs])
-
-
-def _call_llm(mode: str, model: str, mode_config: Dict, prompt: str) -> Optional[str]:
+def _call_llm(
+    mode: str,
+    model: str,
+    mode_config: Dict,
+    prompt: str,
+    max_output_tokens: Optional[int] = None,
+) -> Optional[str]:
     """Call the appropriate LLM backend based on mode."""
     if mode == "google":
-        return _llm_google(model, prompt)
-    return _llm_local(model, mode_config, prompt)
+        return _llm_google(
+            model,
+            prompt,
+            max_output_tokens,
+            mode_config.get("thinking_level", DEFAULT_THINKING_LEVEL),
+        )
+    return _llm_local(model, mode_config, prompt, max_output_tokens)
+
+
+def _safe_print(text: str) -> None:
+    """
+    Print text that the console may not be able to encode.
+
+    A Windows console defaults to cp1252 and an emoji from the model raises
+    UnicodeEncodeError there — which would otherwise swallow the whole
+    narration on its way to the speaker.
+    """
+    try:
+        print(text)
+    except UnicodeEncodeError:
+        encoding = sys.stdout.encoding or "utf-8"
+        print(text.encode(encoding, errors="replace").decode(encoding))
 
 
 def _display_and_speak(content: str) -> None:
     """Display LLM content to stdout and synthesise audio if enabled."""
     print(f"\n{'=' * 20} LLM Analysis {'=' * 20}\n")
-    print(content)
+    _safe_print(content)
     print(f"\n{'=' * 54}\n")
     speak_text(content)
 
 
-def _llm_google(model: str, prompt: str) -> Optional[str]:
+def _llm_google(
+    model: str,
+    prompt: str,
+    max_output_tokens: Optional[int] = None,
+    thinking_level: Optional[str] = DEFAULT_THINKING_LEVEL,
+) -> Optional[str]:
     """
-    Call Google Gemini via LangChain.
+    Call a Google model via LangChain.
 
     Args:
         model: Model name to use
         prompt: The prompt to send
+        max_output_tokens: Cap on generated tokens, bounding the wait
+        thinking_level: Reasoning effort, or None to leave it to the model
 
     Returns:
         LLM response content or None if error
@@ -101,18 +124,99 @@ def _llm_google(model: str, prompt: str) -> Optional[str]:
         logger.error("GOOGLE_AI_STUDIO_API_KEY not found in environment. Please set it to use Google LLM.")
         return None
 
-    logger.info("Sending request to Google Gemini (%s)...", model)
-    llm_client = ChatGoogleGenerativeAI(
-        model=model, google_api_key=api_key, temperature=0.7
-    )
-    response = llm_client.invoke(prompt)
-    content = response.content if hasattr(response, "content") else str(response)
-    if isinstance(content, list):
-        content = " ".join(block["text"] for block in content if block.get("type") == "text")
+    logger.info("Sending request to Google (%s)...", model)
+    client_kwargs = {
+        "model": model,
+        "google_api_key": api_key,
+        "temperature": 0.7,
+        "max_output_tokens": max_output_tokens,
+    }
+    if thinking_level:
+        client_kwargs["thinking_level"] = thinking_level
+
+    try:
+        response = ChatGoogleGenerativeAI(**client_kwargs).invoke(prompt)
+    except Exception as e:
+        if not thinking_level or not _is_unsupported_parameter_error(e):
+            raise
+        # Not every model accepts a reasoning setting; the answer matters more.
+        logger.warning(
+            "Model %s rejected thinking_level=%r (%s). Retrying without it.",
+            model,
+            thinking_level,
+            e,
+        )
+        client_kwargs.pop("thinking_level")
+        response = ChatGoogleGenerativeAI(**client_kwargs).invoke(prompt)
+    content = _extract_text(getattr(response, "content", response))
+
+    if not content:
+        _log_empty_response(response)
     return content
 
 
-def _llm_local(model: str, mode_config: Dict, prompt: str) -> Optional[str]:
+def _is_unsupported_parameter_error(error: Exception) -> bool:
+    """
+    True when the API refused the request because of the parameter itself.
+
+    Only that case justifies dropping the reasoning setting and retrying. A
+    transient 500 must be left alone: retrying without the setting would let
+    the model think its whole budget away and answer nothing.
+    """
+    message = str(error).lower()
+    return "invalid_argument" in message or "not supported" in message
+
+
+def _extract_text(content) -> str:
+    """
+    Pull the spoken text out of a response body.
+
+    Reasoning models answer with a list of blocks and only the ``text`` ones
+    are meant to be read aloud — the ``thinking`` blocks are the model's
+    scratchpad.
+    """
+    if isinstance(content, str):
+        return content
+    if not isinstance(content, list):
+        return str(content)
+
+    parts = []
+    for block in content:
+        if isinstance(block, str):
+            parts.append(block)
+        elif isinstance(block, dict) and block.get("type") == "text":
+            parts.append(block.get("text", ""))
+    return " ".join(part for part in parts if part).strip()
+
+
+def _log_empty_response(response) -> None:
+    """Explain an empty answer instead of leaving the session silent."""
+    metadata = getattr(response, "response_metadata", None) or {}
+    usage = getattr(response, "usage_metadata", None) or {}
+    finish_reason = metadata.get("finish_reason")
+    reasoning_tokens = (usage.get("output_token_details") or {}).get("reasoning", 0)
+
+    if finish_reason == "MAX_TOKENS" and reasoning_tokens:
+        logger.error(
+            "The model spent its entire output budget on reasoning (%d tokens) and "
+            "never produced an answer. Set google.thinking_level to 'minimal', or "
+            "raise the narration budget.",
+            reasoning_tokens,
+        )
+    else:
+        logger.error(
+            "LLM returned no usable text (finish_reason=%s, usage=%s).",
+            finish_reason,
+            usage or "unknown",
+        )
+
+
+def _llm_local(
+    model: str,
+    mode_config: Dict,
+    prompt: str,
+    max_output_tokens: Optional[int] = None,
+) -> Optional[str]:
     """
     Call local Ollama LLM via REST API.
 
@@ -120,6 +224,7 @@ def _llm_local(model: str, mode_config: Dict, prompt: str) -> Optional[str]:
         model: Model name to use
         mode_config: Configuration dictionary for local mode
         prompt: The prompt to send
+        max_output_tokens: Cap on generated tokens, bounding the wait
 
     Returns:
         LLM response content or None if error
@@ -130,10 +235,14 @@ def _llm_local(model: str, mode_config: Dict, prompt: str) -> Optional[str]:
     url = f"{base_url}/api/generate"
     logger.info("Sending request to Ollama (%s) at %s...", model, base_url)
 
+    payload = {"model": model, "prompt": prompt, "stream": False}
+    if max_output_tokens:
+        payload["options"] = {"num_predict": max_output_tokens}
+
     try:
         response = requests.post(
             url,
-            json={"model": model, "prompt": prompt, "stream": False},
+            json=payload,
             timeout=HTTP_TIMEOUT,
         )
         response.raise_for_status()
