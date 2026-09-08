@@ -4,7 +4,9 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "songs-teller"
-version = "1.6.0"
+# Single source of truth: src/songs_teller/__init__.py. setuptools reads the
+# literal statically, so bumping the version means editing exactly one line.
+dynamic = ["version"]
 description = "An intelligent audio session tracker and analyzer"
 readme = "README.md"
 requires-python = ">=3.8"
@@ -50,6 +52,9 @@ songs-teller = "songs_teller.api:main"
 
 [tool.setuptools]
 package-dir = {"" = "src"}
+
+[tool.setuptools.dynamic]
+version = {attr = "songs_teller.__version__"}
 
 [tool.setuptools.packages.find]
 where = ["src"]

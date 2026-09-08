@@ -63,4 +63,6 @@ text is prepared for the speech engine instead of being handed to it raw.
 - List items are given closing punctuation so they are read as separate
   sentences rather than one breathless run-on.
 - `__version__` in `songs_teller/__init__.py` was stuck at `1.0.0` while
-  `pyproject.toml` had moved on; both now track the same number.
+  `pyproject.toml` had moved on. The version now lives in exactly one place —
+  `__init__.py` — and `pyproject.toml` reads it through
+  `[tool.setuptools.dynamic]`, so the two cannot drift apart again.
