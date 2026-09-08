@@ -9,8 +9,16 @@ pip install -e ".[dev]"
 ## Running the API Server
 
 ```bash
-python scripts/run.py
+# Installed console script
+songs-teller
+
+# Or as a module
+python -m songs_teller.api
 ```
+
+Both accept `--memory` / `--no-memory`, which override `memory.enabled` in
+`config.json` for that run: with the memory off, every set is commented on its
+own, with no knowledge of the previous ones.
 
 The server starts on `http://localhost:5000` (all interfaces — restrict with
 `host="127.0.0.1"` in `api.py` if only local access is needed).
@@ -152,8 +160,12 @@ Edit `config/config.json` to switch between Google (cloud) and local modes:
   "mode": "google",
   "save_session": false,
   "play_audio": true,
-  "buffer_audio": false
+  "buffer_audio": false,
+  "memory": { "enabled": true, "window_minutes": 30 }
 }
 ```
+
+`memory` is what the speaker remembers of the earlier sets of the night; the
+README covers it and the rest of the keys in full.
 
 See `config/.env.example` for all environment variables.
