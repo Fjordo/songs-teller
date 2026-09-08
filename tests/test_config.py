@@ -83,3 +83,55 @@ class TestLoadConfig:
         assert isinstance(config, dict)
         # After load_config, these keys should exist if config file is present
         # We're just checking the structure is a dict
+
+
+class TestDotenvResolution:
+    """Il .env va trovato anche fuori dai .bat, che passano DOTENV_PATH."""
+
+    def test_project_dotenv_is_used_without_dotenv_path(self, monkeypatch):
+        """`python -m songs_teller.api` da qualsiasi cartella deve trovare la chiave."""
+        monkeypatch.delenv("DOTENV_PATH", raising=False)
+        with patch("songs_teller.config.load_dotenv") as mock_load_dotenv:
+            with patch("songs_teller.config._project_dotenv",
+                       return_value=r"C:\progetto\config\.env"):
+                load_config()
+
+        args, kwargs = mock_load_dotenv.call_args
+        assert args[0] == r"C:\progetto\config\.env"
+        assert kwargs["override"] is True
+
+    def test_dotenv_path_wins_over_the_project_file(self, monkeypatch):
+        """Il percorso esplicito del muter ha la precedenza."""
+        monkeypatch.setenv("DOTENV_PATH", r"C:\altrove\.env")
+        with patch("songs_teller.config.load_dotenv") as mock_load_dotenv:
+            with patch("songs_teller.config._project_dotenv",
+                       return_value=r"C:\progetto\config\.env"):
+                load_config()
+
+        assert mock_load_dotenv.call_args[0][0] == r"C:\altrove\.env"
+
+    def test_falls_back_to_the_search_when_there_is_no_project_file(self, monkeypatch):
+        """Senza config/.env resta il comportamento di prima, non un errore."""
+        monkeypatch.delenv("DOTENV_PATH", raising=False)
+        with patch("songs_teller.config.load_dotenv") as mock_load_dotenv:
+            with patch("songs_teller.config._project_dotenv", return_value=None):
+                load_config()
+
+        args, kwargs = mock_load_dotenv.call_args
+        assert args == ()
+        assert kwargs["override"] is True
+
+    def test_project_dotenv_reports_nothing_when_absent(self, tmp_path):
+        from songs_teller.config import _project_dotenv
+
+        with patch("songs_teller.config.get_config_path",
+                   return_value=tmp_path / "assente.env"):
+            assert _project_dotenv() is None
+
+    def test_project_dotenv_reports_the_file_when_present(self, tmp_path):
+        from songs_teller.config import _project_dotenv
+
+        env = tmp_path / ".env"
+        env.write_text("GOOGLE_AI_STUDIO_API_KEY=x\n", encoding="utf-8")
+        with patch("songs_teller.config.get_config_path", return_value=env):
+            assert _project_dotenv() == str(env)
