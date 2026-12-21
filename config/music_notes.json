@@ -1,5 +1,21 @@
 [
     {
+        "id": "bach-bwv-1042-allegro-opening-chords",
+        "artist": "Johann Sebastian Bach",
+        "title": "Violin Concerto No. 2 in E Major, BWV 1042: I. Allegro",
+        "it": "L'Allegro si apre con tre accordi in mi maggiore. Verso la fine, dopo un brevissimo assolo di violino e una pausa, quei tre accordi annunciano il ritorno del tema iniziale.",
+        "en": "The Allegro opens with three E-major chords. Near the end, after a very brief violin solo and a pause, those three chords announce the return of the opening theme.",
+        "source": "https://www.laphil.com/works/violin-concerto-in-e-major-bwv-1042-j-s-bach"
+    },
+    {
+        "id": "bach-bwv-1042-harpsichord-arrangement",
+        "artist": "Johann Sebastian Bach",
+        "title": "Violin Concerto No. 2 in E Major, BWV 1042: I. Allegro",
+        "it": "Bach rielaborò il concerto per violino come concerto per clavicembalo, archi e basso continuo. La riscrittura è catalogata come BWV 1054.",
+        "en": "Bach arranged the violin concerto for harpsichord, strings and continuo. The arrangement is catalogued as BWV 1054.",
+        "source": "https://www.bachvereniging.nl/en/bwv/bwv-1042"
+    },
+    {
         "id": "rpwl-world-through-my-eyes-new-delhi",
         "artist": "RPWL",
         "title": "World Through My Eyes - Revisited",
