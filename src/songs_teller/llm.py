@@ -33,13 +33,6 @@ HTTP_TIMEOUT = 240  # seconds — max wait for LLM server response
 DEFAULT_THINKING_LEVEL = "minimal"
 FLASH_38_REASONING_HEADROOM = 300
 
-# Optional Google Search tool for configurations that explicitly enable it.
-GOOGLE_SEARCH_TOOL = {"google_search": {}}
-
-# Skip Search for the rest of the process after a grounded request hits a quota.
-_grounding_out_of_quota = False
-
-
 def process_with_llm(songs: List[Dict[str, str]]) -> None:
     """
     Send the list of songs to the configured LLM for processing.
@@ -145,7 +138,6 @@ def _call_llm(
             prompt,
             max_output_tokens,
             mode_config.get("thinking_level", default_google_thinking_level(model)),
-            mode_config.get("search_grounding", False),
         )
     return _llm_local(model, mode_config, prompt, max_output_tokens)
 
@@ -182,7 +174,6 @@ def _llm_google(
     prompt: str,
     max_output_tokens: Optional[int] = None,
     thinking_level: Optional[str] = DEFAULT_THINKING_LEVEL,
-    search_grounding: bool = False,
 ) -> Optional[str]:
     """
     Call a Google model via LangChain.
@@ -192,7 +183,6 @@ def _llm_google(
         prompt: The prompt to send
         max_output_tokens: Cap on generated tokens, bounding the wait
         thinking_level: Reasoning effort, or None to leave it to the model
-        search_grounding: Let the model check its facts with Google Search
 
     Returns:
         LLM response content or None if error
@@ -202,13 +192,7 @@ def _llm_google(
         logger.error("GOOGLE_AI_STUDIO_API_KEY not found in environment. Please set it to use Google LLM.")
         return None
 
-    grounded = search_grounding and not _grounding_out_of_quota
-
-    logger.info(
-        "Sending request to Google (%s%s)...",
-        model,
-        ", grounded" if grounded else "",
-    )
+    logger.info("Sending request to Google (%s)...", model)
     client_kwargs = {
         "model": model,
         "google_api_key": api_key,
@@ -218,57 +202,20 @@ def _llm_google(
     if thinking_level:
         client_kwargs["thinking_level"] = thinking_level
 
-    invoke_kwargs = {"tools": [GOOGLE_SEARCH_TOOL]} if grounded else {}
+    try:
+        response = ChatGoogleGenerativeAI(**client_kwargs).invoke(prompt)
+    except Exception as error:
+        if not _is_unsupported_parameter_error(error) or "thinking_level" not in client_kwargs:
+            raise
+        logger.warning("Model %s rejected thinking_level (%s). Retrying without it.", model, error)
+        del client_kwargs["thinking_level"]
+        response = ChatGoogleGenerativeAI(**client_kwargs).invoke(prompt)
 
-    response = _invoke_google(model, client_kwargs, prompt, invoke_kwargs)
     content = _extract_text(getattr(response, "content", response))
 
     if not content:
         _log_empty_response(response)
     return content
-
-
-def _invoke_google(
-    model: str, client_kwargs: Dict, prompt: str, invoke_kwargs: Dict
-):
-    """
-    Send the request, shedding options the model turns out not to accept.
-
-    Grounding goes first and reasoning second: an ungrounded commentary is
-    still a commentary, while no answer at all leaves the set in silence.
-    """
-    global _grounding_out_of_quota
-
-    while True:
-        try:
-            return ChatGoogleGenerativeAI(**client_kwargs).invoke(prompt, **invoke_kwargs)
-        except Exception as e:
-            unsupported = _is_unsupported_parameter_error(e)
-            out_of_quota = _is_quota_error(e)
-            if not unsupported and not out_of_quota:
-                raise
-            if invoke_kwargs.pop("tools", None) is not None:
-                if out_of_quota:
-                    # Only the tool is given up on. Shedding `thinking_level`
-                    # next would buy nothing against a quota and would spend
-                    # another request to find that out.
-                    _grounding_out_of_quota = True
-                logger.warning(
-                    "Model %s %s (%s). "
-                    "Retrying without Google Search.",
-                    model,
-                    "has no Google Search quota left" if out_of_quota
-                    else "rejected Google Search grounding",
-                    e,
-                )
-            elif unsupported and client_kwargs.pop("thinking_level", None) is not None:
-                logger.warning(
-                    "Model %s rejected thinking_level (%s). Retrying without it.",
-                    model,
-                    e,
-                )
-            else:
-                raise
 
 
 def _is_unsupported_parameter_error(error: Exception) -> bool:
@@ -281,14 +228,6 @@ def _is_unsupported_parameter_error(error: Exception) -> bool:
     """
     message = str(error).lower()
     return "invalid_argument" in message or "not supported" in message
-
-
-def _is_quota_error(error: Exception) -> bool:
-    """Recognize a quota refusal from model inference or Google Search."""
-    message = str(error).lower()
-    return "resource_exhausted" in message or (
-        "429" in message and "quota" in message
-    )
 
 
 def _extract_text(content) -> str:

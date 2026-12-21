@@ -40,8 +40,7 @@ NARRATION_LENGTHS = {
     "medium": {"seconds": 30, "max_words": 85, "max_output_tokens": 500},
     "long": {"seconds": 45, "max_words": 125, "max_output_tokens": 700},
     # Room for a monologue with a real arc rather than a recap. The token cap
-    # leaves headroom above the word budget because grounded answers spend
-    # part of it on search before they start writing.
+    # leaves headroom above the word budget for the script's editorial fields.
     "extended": {"seconds": 100, "max_words": 275, "max_output_tokens": 1600},
 }
 DEFAULT_NARRATION_LENGTH = "medium"

@@ -23,7 +23,6 @@
     "google": {
         "llm_model": "gemini-3.8-flash",
         "thinking_level": "low",
-        "search_grounding": false,
         "tts_key_path": "songs-teller-23f5e6774738.json",
         "voices": {
             "it": {

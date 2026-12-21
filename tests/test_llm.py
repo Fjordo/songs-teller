@@ -114,9 +114,9 @@ class TestLLMGoogle:
     """Tests for _llm_google function."""
 
     @patch("songs_teller.llm._llm_google")
-    def test_flash_default_has_reasoning_headroom_and_no_paid_search(self, mock_google):
+    def test_flash_default_has_reasoning_headroom(self, mock_google):
         llm._call_llm("google", llm.DEFAULT_GOOGLE_MODEL, {}, "Prompt", 500)
-        mock_google.assert_called_once_with("gemini-3.8-flash", "Prompt", 800, "low", False)
+        mock_google.assert_called_once_with("gemini-3.8-flash", "Prompt", 800, "low")
 
     @patch("songs_teller.llm.os.environ.get")
     @patch("songs_teller.llm.ChatGoogleGenerativeAI")
@@ -129,7 +129,7 @@ class TestLLMGoogle:
         mock_llm_instance.invoke.return_value = mock_response
         mock_chat_class.return_value = mock_llm_instance
 
-        result = llm._llm_google("gemini-2.0-flash", "Test prompt", search_grounding=False)
+        result = llm._llm_google("gemini-2.0-flash", "Test prompt")
 
         assert result == "Test response"
         mock_chat_class.assert_called_once()
@@ -314,7 +314,7 @@ class TestThinkingLevel:
             content="Test response"
         )
 
-        llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal", False)
+        llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal")
 
         assert mock_chat_class.call_args[1]["thinking_level"] == "minimal"
         assert mock_chat_class.call_args[1]["max_output_tokens"] == 500
@@ -327,7 +327,7 @@ class TestThinkingLevel:
             content="Test response"
         )
 
-        llm._llm_google("gemini-2.0-flash", "Test prompt", 500, None, False)
+        llm._llm_google("gemini-2.0-flash", "Test prompt", 500, None)
 
         assert "thinking_level" not in mock_chat_class.call_args[1]
 
@@ -348,7 +348,7 @@ class TestThinkingLevel:
 
         mock_chat_class.side_effect = [failing_client, ok_client]
 
-        result = llm._llm_google("some-model", "Test prompt", 500, "minimal", False)
+        result = llm._llm_google("some-model", "Test prompt", 500, "minimal")
 
         assert result == "Test response"
         assert mock_chat_class.call_count == 2
@@ -363,7 +363,7 @@ class TestThinkingLevel:
         mock_chat_class.return_value.invoke.side_effect = ValueError("boom")
 
         with pytest.raises(ValueError):
-            llm._llm_google("some-model", "Test prompt", 500, None, False)
+            llm._llm_google("some-model", "Test prompt", 500, None)
 
 
 class TestEmptyResponseDiagnostics:
@@ -380,7 +380,7 @@ class TestEmptyResponseDiagnostics:
         mock_chat_class.return_value.invoke.return_value = response
 
         with caplog.at_level("ERROR"):
-            result = llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal", False)
+            result = llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal")
 
         assert result == ""
         assert "reasoning" in caplog.text
@@ -388,21 +388,22 @@ class TestEmptyResponseDiagnostics:
 
 
 class TestThinkingRetryScope:
-    """The retry must not fire on transient server errors."""
+    """Reasoning settings only affect retries for unsupported parameters."""
 
+    @pytest.mark.parametrize("message", [
+        "500 INTERNAL. Internal error encountered.",
+        "429 RESOURCE_EXHAUSTED. You exceeded your current quota.",
+    ])
     @patch("songs_teller.llm.os.environ.get")
     @patch("songs_teller.llm.ChatGoogleGenerativeAI")
-    def test_transient_500_is_not_retried_without_thinking(
-        self, mock_chat_class, mock_env_get
+    def test_provider_errors_are_not_retried_without_thinking(
+        self, mock_chat_class, mock_env_get, message
     ):
-        """Dropping thinking_level on a 500 would let the model think itself mute."""
         mock_env_get.return_value = "test_api_key"
-        mock_chat_class.return_value.invoke.side_effect = RuntimeError(
-            "500 INTERNAL. Internal error encountered."
-        )
+        mock_chat_class.return_value.invoke.side_effect = RuntimeError(message)
 
         with pytest.raises(RuntimeError):
-            llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal", False)
+            llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal")
 
         assert mock_chat_class.call_count == 1
 
@@ -418,78 +419,6 @@ class TestThinkingRetryScope:
     )
     def test_error_classification(self, message, expected):
         assert llm._is_unsupported_parameter_error(Exception(message)) is expected
-
-
-class TestSearchGrounding:
-    """Grounding is what keeps the "actual news" out of invention territory."""
-
-    @patch("songs_teller.llm.os.environ.get")
-    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
-    def test_search_tool_is_passed_by_default(self, mock_chat_class, mock_env_get):
-        mock_env_get.return_value = "test_api_key"
-        mock_chat_class.return_value.invoke.return_value = MagicMock(content="Ok")
-
-        llm._llm_google("gemini-3.5-flash", "Test prompt", 500, "minimal", search_grounding=True)
-
-        _, kwargs = mock_chat_class.return_value.invoke.call_args
-        assert kwargs["tools"] == [llm.GOOGLE_SEARCH_TOOL]
-
-    @patch("songs_teller.llm.os.environ.get")
-    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
-    def test_no_tool_when_grounding_is_off(self, mock_chat_class, mock_env_get):
-        mock_env_get.return_value = "test_api_key"
-        mock_chat_class.return_value.invoke.return_value = MagicMock(content="Ok")
-
-        llm._llm_google("gemini-3.5-flash", "Test prompt", 500, "minimal", False)
-
-        _, kwargs = mock_chat_class.return_value.invoke.call_args
-        assert "tools" not in kwargs
-
-    @patch("songs_teller.llm.os.environ.get")
-    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
-    def test_a_model_without_grounding_still_speaks(self, mock_chat_class, mock_env_get):
-        """Gemma does not support the search tool — it must not go silent over it."""
-        mock_env_get.return_value = "test_api_key"
-        client = MagicMock()
-        client.invoke.side_effect = [
-            ValueError("400 INVALID_ARGUMENT: Search Grounding is not supported."),
-            MagicMock(content="Test response"),
-        ]
-        mock_chat_class.return_value = client
-
-        result = llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal", search_grounding=True)
-
-        assert result == "Test response"
-        assert "tools" not in client.invoke.call_args[1]
-
-    @patch("songs_teller.llm.os.environ.get")
-    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
-    def test_grounding_is_dropped_before_thinking(self, mock_chat_class, mock_env_get):
-        """An ungrounded answer beats a silent one; a mute model beats neither."""
-        mock_env_get.return_value = "test_api_key"
-        client = MagicMock()
-        client.invoke.side_effect = [
-            ValueError("400 INVALID_ARGUMENT: tool not supported"),
-            ValueError("400 INVALID_ARGUMENT: Thinking is not supported"),
-            MagicMock(content="Test response"),
-        ]
-        mock_chat_class.return_value = client
-
-        result = llm._llm_google("some-model", "Test prompt", 500, "minimal", search_grounding=True)
-
-        assert result == "Test response"
-        assert "thinking_level" not in mock_chat_class.call_args[1]
-
-    @patch("songs_teller.llm.os.environ.get")
-    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
-    def test_nothing_left_to_drop_propagates(self, mock_chat_class, mock_env_get):
-        mock_env_get.return_value = "test_api_key"
-        mock_chat_class.return_value.invoke.side_effect = ValueError(
-            "400 INVALID_ARGUMENT: something else entirely"
-        )
-
-        with pytest.raises(ValueError):
-            llm._llm_google("some-model", "Test prompt", 500, None, False)
 
 
 class TestSessionMemory:
@@ -586,88 +515,3 @@ class TestSessionMemory:
 
         prompt = mock_llm_google.call_args[0][1]
         assert "minuti fa" not in prompt
-
-
-class TestGroundingQuota:
-    """A grounded call that runs out of Search quota must still speak."""
-
-    @pytest.fixture(autouse=True)
-    def _reset_flag(self):
-        """The exhaustion flag is module state: no test may leak it."""
-        llm._grounding_out_of_quota = False
-        yield
-        llm._grounding_out_of_quota = False
-
-    @pytest.mark.parametrize(
-        "message, expected",
-        [
-            ("429 RESOURCE_EXHAUSTED. You exceeded your current quota", True),
-            ("429 Too Many Requests: quota exceeded", True),
-            ("400 INVALID_ARGUMENT. Thinking is not supported", False),
-            ("500 INTERNAL. Internal error encountered.", False),
-            ("Connection timed out", False),
-        ],
-    )
-    def test_quota_error_classification(self, message, expected):
-        assert llm._is_quota_error(Exception(message)) is expected
-
-    @patch("songs_teller.llm.os.environ.get")
-    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
-    def test_exhausted_search_falls_back_to_ungrounded(
-        self, mock_chat_class, mock_env_get
-    ):
-        """The free tier runs out of Search first — the set must not go silent."""
-        mock_env_get.return_value = "test_api_key"
-        client = MagicMock()
-        client.invoke.side_effect = [
-            ValueError("429 RESOURCE_EXHAUSTED. You exceeded your current quota"),
-            MagicMock(content="Test response"),
-        ]
-        mock_chat_class.return_value = client
-
-        result = llm._llm_google("gemini-3.5-flash-lite", "Test prompt", 500, "minimal", search_grounding=True)
-
-        assert result == "Test response"
-        assert "tools" not in client.invoke.call_args[1]
-        # The reasoning setting is about the model, not the tool: a quota has
-        # no opinion on it, and dropping it would cost another request.
-        assert "thinking_level" in mock_chat_class.call_args[1]
-
-    @patch("songs_teller.llm.os.environ.get")
-    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
-    def test_later_sets_stop_asking_for_grounding(self, mock_chat_class, mock_env_get):
-        """Once Search is gone it stays gone: no stall on it at every song."""
-        mock_env_get.return_value = "test_api_key"
-        client = MagicMock()
-        client.invoke.side_effect = [
-            ValueError("429 RESOURCE_EXHAUSTED. You exceeded your current quota"),
-            MagicMock(content="First"),
-            MagicMock(content="Second"),
-        ]
-        mock_chat_class.return_value = client
-
-        llm._llm_google("gemini-3.5-flash-lite", "Test prompt", 500, "minimal", search_grounding=True)
-        assert llm._grounding_out_of_quota is True
-
-        client.invoke.reset_mock()
-        result = llm._llm_google("gemini-3.5-flash-lite", "Next set", 500, "minimal", search_grounding=True)
-
-        assert result == "Second"
-        assert client.invoke.call_count == 1
-        assert "tools" not in client.invoke.call_args[1]
-
-    @patch("songs_teller.llm.os.environ.get")
-    @patch("songs_teller.llm.ChatGoogleGenerativeAI")
-    def test_model_quota_with_nothing_to_drop_propagates(
-        self, mock_chat_class, mock_env_get
-    ):
-        """An ungrounded 429 is the model itself: there is nothing left to shed."""
-        mock_env_get.return_value = "test_api_key"
-        mock_chat_class.return_value.invoke.side_effect = ValueError(
-            "429 RESOURCE_EXHAUSTED. You exceeded your current quota"
-        )
-
-        with pytest.raises(ValueError):
-            llm._llm_google("gemini-3.5-flash-lite", "Test prompt", 500, None, False)
-
-        assert llm._grounding_out_of_quota is False

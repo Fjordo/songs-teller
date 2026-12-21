@@ -140,7 +140,6 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
     "google": {
         "llm_model": "gemini-3.8-flash",
         "thinking_level": "low",
-        "search_grounding": false,
         "tts_key_path": "your-service-account.json",
         "voices": {
             "it": { "tts_voice": "it-IT-Chirp3-HD-Charon", "tts_language_code": "it-IT" },
@@ -178,7 +177,6 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 | `language` | `it` or `en`. Picks the prompt file, the Google voice and the abbreviation rules. |
 | `narration_length` | `short` (~15 s, 40 words), `medium` (~30 s, 85 words), `long` (~45 s, 125 words) or `extended` (~100 s, 275 words). Also caps the model's output tokens, so a shorter setting means a shorter wait between sets. The word budgets assume the configured `speaking_rate`; raising it means more words in the same gap, not a shorter one. |
 | `google.llm_model` | Gemini model. The default is `gemini-3.8-flash`. |
-| `google.search_grounding` | Optional Google Search tool. Defaults to `false` for Gemini API free-tier use. |
 | `musicbrainz` | Enables background metadata lookups when `true`. Enabled in the bundled configuration. |
 | `memory.enabled` | `true` (default) gives the speaker the earlier sets of the night. `--no-memory` overrides it at startup. |
 | `memory.window_minutes` | Range for recent track callbacks (default `30`). |
@@ -191,7 +189,7 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 | `normalize_peak_dbfs` | Scales the synthesized samples so the loudest one sits this many dB below full scale (`-1.0` is a good default). Omit the key to leave the audio at whatever level the voice produced. This is the only way to make the speaker **louder**: pygame plays a file at the level it was recorded at and its `set_volume` tops out at 1.0, the original signal. Reads PCM, so it applies to WAV output only. |
 | `prompt_file` | Optional. Overrides the language's prompt, for a custom persona. |
 
-Gemini 3.8 Flash uses `thinking_level: "low"` and has extra room in its token budget for reasoning. The spoken word budget stays the same. Generation uses one model call per set under normal operation. Check the project's [active limits in Google AI Studio](https://aistudio.google.com/rate-limit). The built-in Google Search tool requires a paid API tier for this model.
+Gemini 3.8 Flash uses `thinking_level: "low"` and has extra room in its token budget for reasoning. The spoken word budget stays the same. Generation uses one model call per set under normal operation. [Active project limits in Google AI Studio](https://aistudio.google.com/rate-limit)
 
 ### Musical facts
 
@@ -313,7 +311,7 @@ pytest --cov=songs_teller --cov-report=html
 pytest -m benchmark -s
 ```
 
-The benchmark compares the configured model and the candidates on a pop set without notes, a sourced studio story and a later set with a recurring artist. It checks length and TTS preparation and prints latency, script, topic and fact IDs for editorial review. The calls use Google Search disabled. Use a project with an active Free Tier to keep the run within its quota.
+The benchmark compares the configured model and the candidates on a pop set without notes, a sourced studio story and a later set with a recurring artist. It checks length and TTS preparation and prints latency, script, topic and fact IDs for editorial review. Use a project with an active Free Tier to keep the run within its quota.
 
 In PowerShell, override the candidate list as follows.
 

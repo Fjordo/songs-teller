@@ -30,7 +30,6 @@ logger = logging.getLogger(__name__)
 #: missing from here is still printed, under its own name: adding one to
 #: config.json must never drop it from the banner by forgetfulness.
 _FIELD_LABELS = {
-    "search_grounding": "Grounding",
     "musicbrainz": "MusicBrainz",
     "thinking_level": "Thinking",
     "tts_key_path": "TTS key",
@@ -97,8 +96,6 @@ def _setting_rows(
 
     The keys come from the configuration itself rather than from a list kept
     here, so a setting added to config.json cannot quietly stay invisible.
-    Today the one that matters is ``search_grounding``: it decides whether a
-    call can succeed at all on the free tier, and it appeared nowhere.
     """
     return [
         (_FIELD_LABELS.get(key, key), _format_setting(values[key]))

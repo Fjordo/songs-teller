@@ -96,10 +96,9 @@ def prompt(budget):
 
 
 def _measure(model, prompt, budget, facts=None):
-    """Time one narration with the same model settings as production, without Search."""
-    settings = {"search_grounding": False}
-    if model == config.get("google", {}).get("llm_model"):
-        settings.update(config.get("google", {}), search_grounding=False)
+    """Time one narration with the same model settings as production."""
+    google_settings = config.get("google", {})
+    settings = google_settings if model == google_settings.get("llm_model") else {}
     started = time.monotonic()
     try:
         output = llm._call_llm("google", model, settings, prompt, budget["max_output_tokens"])
