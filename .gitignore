@@ -42,6 +42,7 @@ instance/
 config/*.json
 !config/config.json
 !config/.env.example
+!config/music_notes.json
 songs-teller-*.json
 !pronunciations.json
 google_cloud_tts_key.json
@@ -61,3 +62,4 @@ data/sessions/*.json
 
 # Rolling memory of the night — runtime state, not source
 data/history.json
+data/musicbrainz.sqlite3*

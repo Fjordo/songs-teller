@@ -189,9 +189,9 @@ Throw the current set away without commenting it. This is what
 
 Forget the earlier sets of the night, on disk as well.
 
-This is the context the LLM actually carries: the rolling window of recent
-sessions that reaches the prompt as `{recent_context}`, persisted to
-`data/history.json`. Its size is `memory.window_minutes` in `config.json`.
+This clears the recent playlist and the evening's broadcast history in
+`data/history.json`. Track callbacks use `memory.window_minutes`, while
+broadcast topics and used facts use `memory.evening_minutes`.
 
 **Response:**
 

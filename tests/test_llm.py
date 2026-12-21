@@ -51,7 +51,8 @@ class TestProcessWithLLM:
         llm.process_with_llm(sample_songs)
 
         mock_llm_google.assert_called_once()
-        mock_speak.assert_called_once_with("Test commentary")
+        mock_speak.assert_called_once()
+        assert mock_speak.call_args.args[0] == "Test commentary"
 
     @patch("songs_teller.llm.speak_text")
     @patch("songs_teller.llm._llm_local")
@@ -83,7 +84,8 @@ class TestProcessWithLLM:
         llm.process_with_llm(sample_songs)
 
         mock_llm_local.assert_called_once()
-        mock_speak.assert_called_once_with("Test commentary")
+        mock_speak.assert_called_once()
+        assert mock_speak.call_args.args[0] == "Test commentary"
 
     @patch("songs_teller.llm.speak_text")
     @patch("songs_teller.llm._llm_google")
@@ -110,6 +112,11 @@ class TestProcessWithLLM:
 
 class TestLLMGoogle:
     """Tests for _llm_google function."""
+
+    @patch("songs_teller.llm._llm_google")
+    def test_flash_default_has_reasoning_headroom_and_no_paid_search(self, mock_google):
+        llm._call_llm("google", llm.DEFAULT_GOOGLE_MODEL, {}, "Prompt", 500)
+        mock_google.assert_called_once_with("gemini-3.8-flash", "Prompt", 800, "low", False)
 
     @patch("songs_teller.llm.os.environ.get")
     @patch("songs_teller.llm.ChatGoogleGenerativeAI")
@@ -503,6 +510,7 @@ class TestSessionMemory:
         self, mock_llm_google, mock_speak, store, sample_songs
     ):
         mock_llm_google.return_value = "Che set."
+        mock_speak.return_value = True
 
         llm.process_with_llm(sample_songs)
 
@@ -510,6 +518,34 @@ class TestSessionMemory:
         assert len(remembered) == 1
         assert remembered[0]["commentary"] == "Che set."
         assert remembered[0]["songs"][0]["title"] == sample_songs[0]["title"]
+
+    @patch("songs_teller.llm.speak_text", return_value=False)
+    @patch("songs_teller.llm._llm_google")
+    def test_prefilled_facts_only_enter_history_after_playback(
+        self, mock_llm_google, mock_speak, store
+    ):
+        songs = [{"artist": "RPWL", "title": "World Through My Eyes - Revisited"}]
+        mock_llm_google.return_value = (
+            '{"script":"I RPWL registrarono a Nuova Delhi.", '
+            '"topic":"Le sessioni in India", "used_fact_ids":["F1", "unknown"]}'
+        )
+
+        llm.process_with_llm(songs)
+        prompt = mock_llm_google.call_args.args[1]
+        assert "Nuova Delhi" in prompt
+        assert mock_speak.call_args.args[0] == "I RPWL registrarono a Nuova Delhi."
+        assert not store.aired_fact_ids()
+        assert not store.recent()[0]["commentary"]
+
+        receipt = mock_speak.call_args.args[1]
+        llm.record_playback(receipt)
+        assert store.aired_fact_ids() == ["rpwl-world-through-my-eyes-new-delhi"]
+
+        llm.process_with_llm(songs)
+        prompt = mock_llm_google.call_args.args[1]
+        assert "Le sessioni in India" in prompt
+        assert "F1 | RPWL" in prompt
+        assert "fecero registrare strumenti indiani" not in prompt
 
     @patch("songs_teller.llm.speak_text")
     @patch("songs_teller.llm._llm_google")
@@ -529,6 +565,7 @@ class TestSessionMemory:
         self, mock_llm_google, mock_speak, store, sample_songs
     ):
         mock_llm_google.return_value = "Karma Police, girata in una notte."
+        mock_speak.return_value = True
         llm.process_with_llm([{"artist": "Radiohead", "title": "Karma Police"}])
 
         llm.process_with_llm(sample_songs)

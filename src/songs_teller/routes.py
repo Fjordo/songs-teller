@@ -5,7 +5,6 @@ Flask route handlers for Song Teller API.
 import json
 import logging
 import os
-import shutil
 import threading
 from datetime import datetime
 from typing import Any, Dict, List, Optional
@@ -20,8 +19,10 @@ from songs_teller.llm import (
     DEFAULT_MODE,
     force_unload_model,
     process_with_llm,
+    record_playback,
 )
-from songs_teller.tts import play_and_delete, play_audio
+from songs_teller.music_facts import music_facts
+from songs_teller.tts import play_and_delete, play_audio, take_buffered_audio
 from songs_teller.utils import get_project_root
 
 logger = logging.getLogger(__name__)
@@ -105,7 +106,10 @@ def register_routes(app: Flask) -> None:
             artist = data.get("artist")
             title = data.get("title")
 
-            if not artist or not title:
+            if (
+                not isinstance(artist, str) or not artist.strip()
+                or not isinstance(title, str) or not title.strip()
+            ):
                 return jsonify({"error": "Both artist and title are required"}), 400
 
             if len(artist) > MAX_FIELD_LENGTH or len(title) > MAX_FIELD_LENGTH:
@@ -132,6 +136,7 @@ def register_routes(app: Flask) -> None:
                 total = len(current_session["songs"])
 
             if not is_duplicate:
+                music_facts.prefetch(artist, title)
                 logger.info("Added: %s - %s (Total: %d)", artist, title, total)
                 return jsonify(
                     {
@@ -310,30 +315,14 @@ def register_routes(app: Flask) -> None:
 
 def _handle_buffered_audio() -> None:
     """Play the previously buffered commentary audio if one exists."""
-    if not config.get("buffer_audio", False) or not config.get("play_audio", False):
-        return
+    buffered = take_buffered_audio()
+    if buffered:
+        threading.Thread(target=_play_buffered_audio, args=buffered, daemon=True).start()
 
-    mode_config = config.get(config.get("mode", "google"), {})
-    tts_opts = mode_config.get("tts_options", {})
-    ext = tts_opts.get("response_format", "wav")
 
-    base_path = get_project_root()
-    buffer_file = base_path / f"buffered_commentary.{ext}"
-
-    if not buffer_file.exists():
-        logger.info("No buffered audio found. Nothing to play yet.")
-        return
-
-    playing_file = base_path / f"playing_commentary.{ext}"
-    if playing_file.exists():
-        try:
-            playing_file.unlink()
-        except Exception as e:
-            logger.warning("Could not remove existing playing file: %s", e)
-
-    shutil.move(str(buffer_file), str(playing_file))
-    logger.info("Starting async playback of: %s", playing_file)
-    threading.Thread(target=play_and_delete, args=(str(playing_file),), daemon=True).start()
+def _play_buffered_audio(filename: str, receipt: Dict) -> None:
+    if play_and_delete(filename):
+        record_playback(receipt)
 
 
 _SESSIONS_DIR = get_project_root() / "data" / "sessions"

@@ -6,11 +6,14 @@ template, the song list rendering and the length budget. ``llm.py`` stays a
 thin provider dispatcher on top of it.
 """
 
+import json
 import logging
-from typing import Dict, List, Optional
+import re
+from typing import Dict, List, Optional, Tuple
 
 from songs_teller.config import config
-from songs_teller.language import get_prompt_file
+from songs_teller.language import get_language, get_prompt_file
+from songs_teller.music_facts import MusicFact
 from songs_teller.text_prep import clean_track_field, trim_to_word_limit
 from songs_teller.utils import get_config_path
 
@@ -21,6 +24,7 @@ DEFAULT_PROMPT_TEMPLATE = "Analyze these songs:\n{songs_list}"
 # Where the memory of the earlier sets lands in the template. It collapses to
 # nothing on the first session of the night.
 CONTEXT_PLACEHOLDER = "{recent_context}"
+FACTS_PLACEHOLDER = "{music_facts}"
 
 # How long the narration should run. Word budgets assume a speaking rate of
 # roughly 2.75 words per second: the HD voices deliver about 2.5 at
@@ -108,6 +112,7 @@ def build_prompt(
     narration: Optional[Dict[str, int]] = None,
     prompt_file: Optional[str] = None,
     recent_context: str = "",
+    facts: Optional[Dict[str, MusicFact]] = None,
 ) -> str:
     """
     Render the prompt for a session.
@@ -133,10 +138,53 @@ def build_prompt(
             CONTEXT_PLACEHOLDER,
         )
 
-    prompt = prompt.replace(CONTEXT_PLACEHOLDER, recent_context)
-    prompt = prompt.replace("{songs_list}", format_song_list(songs))
-    prompt = prompt.replace("{target_seconds}", str(narration["seconds"]))
-    return prompt.replace("{max_words}", str(narration["max_words"]))
+    values = {
+        CONTEXT_PLACEHOLDER: recent_context,
+        FACTS_PLACEHOLDER: _format_facts(facts or {}),
+        "{songs_list}": format_song_list(songs),
+        "{target_seconds}": str(narration["seconds"]),
+        "{max_words}": str(narration["max_words"]),
+    }
+    return re.sub(
+        "|".join(re.escape(placeholder) for placeholder in values),
+        lambda match: values[match.group()],
+        prompt,
+    )
+
+
+def _format_facts(facts: Dict[str, MusicFact]) -> str:
+    if not facts:
+        if get_language() == "it":
+            return "Nessun fatto verificato per questo set."
+        return "No verified facts for this set."
+    return "\n".join(
+        f"- {label} | {fact.track} | {fact.text} | {fact.source}"
+        for label, fact in facts.items()
+    )
+
+
+def parse_script(content: str, facts: Dict[str, MusicFact]) -> Tuple[str, str, List[str]]:
+    """Read the editorial fields without sending them to TTS. Accept old plain-text prompts."""
+    content = content.strip()
+    candidate = re.sub(r"^\x60{3}(?:json)?\s*|\s*\x60{3}$", "", content, flags=re.IGNORECASE)
+    if not candidate.startswith("{"):
+        return content, "", []
+    try:
+        response = json.loads(candidate)
+    except ValueError:
+        logger.warning("The model returned an incomplete narration document")
+        return "", "", []
+    if not isinstance(response, dict) or not isinstance(response.get("script"), str):
+        return "", "", []
+    topic = response.get("topic", "")
+    topic = " ".join(topic.split())[:120] if isinstance(topic, str) else ""
+    labels = response.get("used_fact_ids", [])
+    if not isinstance(labels, list):
+        labels = []
+    fact_ids = dict.fromkeys(
+        facts[label].id for label in labels if isinstance(label, str) and label in facts
+    )
+    return response["script"].strip(), topic, list(fact_ids)
 
 
 def enforce_length(content: str, narration: Optional[Dict[str, int]] = None) -> str:
@@ -152,4 +200,7 @@ def enforce_length(content: str, narration: Optional[Dict[str, int]] = None) -> 
     """
     narration = narration or resolve_narration_length()
     hard_limit = int(narration["max_words"] * TRIM_TOLERANCE)
-    return trim_to_word_limit(content.strip(), hard_limit)
+    content = content.strip()
+    if len(content.split()) <= hard_limit:
+        return content
+    return trim_to_word_limit(content, hard_limit)

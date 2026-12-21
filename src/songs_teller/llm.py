@@ -12,7 +12,8 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 
 from songs_teller.config import config
 from songs_teller.history import history
-from songs_teller.narration import build_prompt, enforce_length, resolve_narration_length
+from songs_teller.music_facts import MusicFact, music_facts
+from songs_teller.narration import build_prompt, enforce_length, parse_script, resolve_narration_length
 from songs_teller.tts import speak_text
 from songs_teller.utils import normalize_ollama_url
 
@@ -20,7 +21,7 @@ logger = logging.getLogger(__name__)
 
 # Constants
 DEFAULT_MODE = "google"
-DEFAULT_GOOGLE_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_GOOGLE_MODEL = "gemini-3.8-flash"
 DEFAULT_LOCAL_MODEL = "llama3.1"
 HTTP_TIMEOUT = 240  # seconds — max wait for LLM server response
 
@@ -30,6 +31,7 @@ HTTP_TIMEOUT = 240  # seconds — max wait for LLM server response
 # thinking is kept to a minimum. Note that this model rejects `thinking_budget`
 # outright — `thinking_level` is the parameter it accepts.
 DEFAULT_THINKING_LEVEL = "minimal"
+FLASH_38_REASONING_HEADROOM = 300
 
 # Google Search grounding, the built-in tool Gemini 3.x models accept. It is
 # what lets the speaker mention an anniversary or a live date without inventing
@@ -68,18 +70,32 @@ def process_with_llm(songs: List[Dict[str, str]]) -> None:
         model = mode_config.get("llm_model", DEFAULT_GOOGLE_MODEL if mode == "google" else DEFAULT_LOCAL_MODEL)
 
         narration = resolve_narration_length()
+        facts = _available_facts(songs, entry)
         final_prompt = build_prompt(
-            songs, narration, recent_context=_recent_context(entry)
+            songs, narration, recent_context=_recent_context(entry), facts=facts
         )
 
         content = _call_llm(
             mode, model, mode_config, final_prompt, narration["max_output_tokens"]
         )
 
-        if content:
-            spoken = enforce_length(content, narration)
-            _remember_commentary(entry, spoken)
-            _display_and_speak(spoken)
+        if not content:
+            return
+        script, topic, fact_ids = parse_script(content, facts)
+        spoken = enforce_length(script, narration)
+        if not spoken:
+            return
+        # If the script was cut, its declared topics and facts may have been cut with it.
+        receipt = None
+        if entry.get("id"):
+            receipt = {
+                "entry_id": entry["id"],
+                "commentary": spoken,
+                "topic": topic if spoken == script else "",
+                "fact_ids": fact_ids if spoken == script else [],
+            }
+        if _display_and_speak(spoken, receipt) and receipt:
+            record_playback(receipt)
     except Exception as e:
         logger.error("Error in process_with_llm: %s", e)
 
@@ -93,12 +109,23 @@ def _remember(songs: List[Dict[str, str]]) -> Dict:
         return {}
 
 
-def _remember_commentary(entry: Dict, spoken: str) -> None:
-    """Attach the spoken text to the recorded set, if the memory still works."""
+def record_playback(receipt: Dict) -> None:
+    """Commit a receipt only after immediate or buffered audio has finished."""
+    if not receipt:
+        return
     try:
-        history.attach_commentary(entry, spoken)
+        history.mark_aired(**receipt)
     except Exception as e:
         logger.warning("Could not record the commentary in memory: %s", e)
+
+
+def _available_facts(songs: List[Dict[str, str]], current: Dict) -> Dict[str, MusicFact]:
+    try:
+        facts = music_facts.for_set(songs, history.aired_fact_ids(exclude=current))
+        return {f"F{index}": fact for index, fact in enumerate(facts, 1)}
+    except Exception as e:
+        logger.warning("Could not build musical context: %s", e)
+        return {}
 
 
 def _recent_context(current: Dict) -> str:
@@ -125,14 +152,20 @@ def _call_llm(
 ) -> Optional[str]:
     """Call the appropriate LLM backend based on mode."""
     if mode == "google":
+        if model == DEFAULT_GOOGLE_MODEL and max_output_tokens:
+            max_output_tokens += FLASH_38_REASONING_HEADROOM
         return _llm_google(
             model,
             prompt,
             max_output_tokens,
-            mode_config.get("thinking_level", DEFAULT_THINKING_LEVEL),
-            mode_config.get("search_grounding", True),
+            mode_config.get("thinking_level", default_google_thinking_level(model)),
+            mode_config.get("search_grounding", False),
         )
     return _llm_local(model, mode_config, prompt, max_output_tokens)
+
+
+def default_google_thinking_level(model: str) -> str:
+    return "low" if model == DEFAULT_GOOGLE_MODEL else DEFAULT_THINKING_LEVEL
 
 
 def _safe_print(text: str) -> None:
@@ -150,12 +183,12 @@ def _safe_print(text: str) -> None:
         print(text.encode(encoding, errors="replace").decode(encoding))
 
 
-def _display_and_speak(content: str) -> None:
+def _display_and_speak(content: str, receipt: Optional[Dict] = None) -> bool:
     """Display LLM content to stdout and synthesise audio if enabled."""
     print(f"\n{'=' * 20} LLM Analysis {'=' * 20}\n")
     _safe_print(content)
     print(f"\n{'=' * 54}\n")
-    speak_text(content)
+    return speak_text(content, receipt)
 
 
 def _llm_google(

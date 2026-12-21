@@ -4,6 +4,7 @@ Text-to-Speech synthesis and audio playback.
 
 import array
 import io
+import json
 import logging
 import math
 import os
@@ -12,7 +13,10 @@ import sys
 import tempfile
 import time
 import wave
-from typing import List, Optional
+from pathlib import Path
+from threading import Lock
+from typing import Dict, List, Optional, Tuple
+from uuid import uuid4
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +38,9 @@ from songs_teller.utils import get_config_path, get_project_root
 # Constants
 DEFAULT_MODE = "google"
 _mixer_initialized = False  # pygame mixer lifecycle — init once, never quit mid-session
+_playback_lock = Lock()
+_buffer_lock = Lock()
+_buffer_receipts: Dict[str, Dict] = {}
 GOOGLE_TTS_MAX_BYTES = 4500  # Leave margin below 5000 byte limit
 LOCAL_TTS_LONG_TEXT_THRESHOLD = 3000
 AUDIO_POLL_INTERVAL = 0.1  # seconds
@@ -60,43 +67,73 @@ def prepare_text_for_speech(text: str) -> str:
     return apply_respellings(sanitize_for_tts(text, language), language=language)
 
 
-def speak_text(text: str) -> None:
-    """
-    Wrapper to handle synthesis and playback based on configuration.
-
-    Args:
-        text: Text to synthesize and speak
-    """
+def speak_text(text: str, receipt: Optional[Dict] = None) -> bool:
+    """Synthesize the script and report whether it finished playing now."""
     if not config.get("play_audio", False):
-        return
-
-    mode = config.get("mode", DEFAULT_MODE)
-    mode_config = config.get(mode, {})
-    tts_opts = mode_config.get("tts_options", {})
-    ext = tts_opts.get("response_format", "wav")
+        return False
+    mode, ext = _audio_format()
     should_buffer = config.get("buffer_audio", False)
+    directory = get_project_root() if should_buffer else None
+    fd, filename = tempfile.mkstemp(prefix="buffered_commentary.", suffix=f".{ext}", dir=directory)
+    os.close(fd)
+    try:
+        if not _synthesize_audio(text, filename, mode):
+            return False
+        if not should_buffer:
+            return play_and_delete(filename)
+        _publish_buffer(Path(filename), ext, receipt)
+        return False
+    finally:
+        Path(filename).unlink(missing_ok=True)
 
-    output_path = _get_output_path(ext, should_buffer)
 
-    success = _synthesize_audio(text, output_path, mode)
-
-    if success:
-        if should_buffer:
-            logger.info("Audio buffered to %s.", output_path)
-        else:
-            play_and_delete(str(output_path))
+def _audio_format() -> Tuple[str, str]:
+    mode = config.get("mode", DEFAULT_MODE)
+    options = config.get(mode, {}).get("tts_options", {})
+    return mode, options.get("response_format", "wav")
 
 
-def _get_output_path(ext: str, should_buffer: bool) -> str:
-    """Get output path for audio file."""
-    if should_buffer:
-        output_path = get_project_root() / f"buffered_commentary.{ext}"
-        logger.info("Buffering enabled. Generating audio for NEXT session...")
-        return str(output_path)
-    else:
-        fd, output_path = tempfile.mkstemp(suffix=f".{ext}")
-        os.close(fd)
-        return output_path
+def _publish_buffer(audio: Path, ext: str, receipt: Optional[Dict]) -> None:
+    target = get_project_root() / f"buffered_commentary.{ext}"
+    metadata = target.with_suffix(f".{ext}.json")
+    with _buffer_lock:
+        # A stale receipt must never follow replacement audio.
+        metadata.unlink(missing_ok=True)
+        _buffer_receipts.pop(ext, None)
+        audio.replace(target)
+        if receipt:
+            _buffer_receipts[ext] = receipt
+            memory_options = config.get("memory", {})
+            if not isinstance(memory_options, dict) or memory_options.get("persist", True):
+                temporary = metadata.with_suffix(".json.tmp")
+                temporary.write_text(json.dumps(receipt, ensure_ascii=False), encoding="utf-8")
+                temporary.replace(metadata)
+    logger.info("Audio buffered to %s", target)
+
+
+def take_buffered_audio() -> Optional[Tuple[str, Dict]]:
+    """Claim the previous audio and its receipt before starting a new script."""
+    if not config.get("buffer_audio", False) or not config.get("play_audio", False):
+        return None
+    _, ext = _audio_format()
+    root = get_project_root()
+    audio = root / f"buffered_commentary.{ext}"
+    metadata = audio.with_suffix(f".{ext}.json")
+    with _buffer_lock:
+        if not audio.is_file():
+            return None
+        playing = root / f"playing_commentary.{uuid4().hex}.{ext}"
+        audio.replace(playing)
+        receipt = _buffer_receipts.pop(ext, {})
+        try:
+            if metadata.is_file():
+                data = json.loads(metadata.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    receipt = data
+                metadata.unlink()
+        except (OSError, ValueError) as error:
+            logger.warning("Could not read buffered commentary receipt: %s", error)
+    return str(playing), receipt
 
 
 def _synthesize_audio(text: str, output_path: str, mode: str) -> bool:
@@ -650,14 +687,15 @@ def _play_audio_file(file_path: str) -> None:
         file_path: Path to the audio file to play
     """
     logger.info("Playing audio: %s", file_path)
-    _ensure_mixer()
-    pygame.mixer.music.load(file_path)
-    pygame.mixer.music.play()
-
-    while pygame.mixer.music.get_busy():
-        time.sleep(AUDIO_POLL_INTERVAL)
-
-    pygame.mixer.music.unload()
+    with _playback_lock:
+        _ensure_mixer()
+        pygame.mixer.music.load(file_path)
+        try:
+            pygame.mixer.music.play()
+            while pygame.mixer.music.get_busy():
+                time.sleep(AUDIO_POLL_INTERVAL)
+        finally:
+            pygame.mixer.music.unload()
 
 
 def play_audio(file_path: str) -> None:
@@ -676,7 +714,7 @@ def play_audio(file_path: str) -> None:
         logger.error("Error playing audio: %s", e)
 
 
-def play_and_delete(file_path: str) -> None:
+def play_and_delete(file_path: str) -> bool:
     """
     Plays the audio file using pygame and deletes it afterwards.
     Designed to run in a thread.
@@ -687,10 +725,12 @@ def play_and_delete(file_path: str) -> None:
     try:
         _play_audio_file(file_path)
         _delete_file(file_path)
+        return True
     except ImportError:
         logger.error("pygame is not installed.")
     except Exception as e:
         logger.error("Error playing audio: %s", e)
+    return False
 
 
 def _delete_file(file_path: str) -> None:

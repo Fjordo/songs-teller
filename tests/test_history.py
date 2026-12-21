@@ -128,6 +128,26 @@ class TestFormatContext:
 
         assert store.format_context() == ""
 
+    def test_evening_topics_outlive_recent_tracks_and_only_one_script_is_reused(self, store):
+        earlier = _aged(store, store.remember([{"artist": "Abba", "title": "SOS"}]), 70)
+        store.mark_aired(earlier["id"], "Copione precedente.", "La registrazione di SOS", ["sos"])
+        later = store.remember([{"artist": "Blur", "title": "Song 2"}])
+        store.mark_aired(later["id"], "Copione più recente.", "Dalla ballata al rock", [])
+
+        block = store.format_context()
+        assert "Abba - SOS" not in block
+        assert "La registrazione di SOS" in block
+        assert "Copione precedente" not in block
+        assert "Copione più recente" in block
+        assert store.aired_fact_ids() == ["sos"]
+
+    def test_late_playback_does_not_restore_cleared_history(self, store):
+        entry = store.remember([{"artist": "Blur", "title": "Song 2"}])
+        store.clear()
+        store.mark_aired(entry["id"], "Copione ormai cancellato.", "Titolo", ["fact"])
+        assert store.format_context() == ""
+        assert store.aired_fact_ids() == []
+
 
 class TestSwitch:
     """Tests for the on/off switch behind --memory / --no-memory."""

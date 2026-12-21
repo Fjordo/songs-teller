@@ -157,7 +157,7 @@ class TestEnforceLength:
 
     def test_short_answer_untouched(self, clean_config):
         clean_config["narration_length"] = "medium"
-        content = "Una frase breve. E un'altra ancora."
+        content = "Una frase breve.\n\nE un'altra ancora."
         assert narration.enforce_length(content) == content
 
     def test_overlong_answer_trimmed_on_a_sentence_boundary(self, clean_config):
