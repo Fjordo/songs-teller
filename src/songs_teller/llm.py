@@ -214,7 +214,7 @@ def _llm_google(
     content = _extract_text(getattr(response, "content", response))
 
     if not content:
-        _log_empty_response(response)
+        _log_empty_response(response, model)
     return content
 
 
@@ -252,7 +252,7 @@ def _extract_text(content) -> str:
     return " ".join(part for part in parts if part).strip()
 
 
-def _log_empty_response(response) -> None:
+def _log_empty_response(response, model: str) -> None:
     """Explain an empty answer instead of leaving the session silent."""
     metadata = getattr(response, "response_metadata", None) or {}
     usage = getattr(response, "usage_metadata", None) or {}
@@ -261,9 +261,9 @@ def _log_empty_response(response) -> None:
 
     if finish_reason == "MAX_TOKENS" and reasoning_tokens:
         logger.error(
-            "The model spent its entire output budget on reasoning (%d tokens) and "
-            "never produced an answer. Set google.thinking_level to 'minimal', or "
-            "raise the narration budget.",
+            "Model %s exhausted its output budget on reasoning (%d tokens). "
+            "Raise the narration budget or lower google.thinking_level if the model supports it.",
+            model,
             reasoning_tokens,
         )
     else:

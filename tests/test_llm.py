@@ -380,9 +380,10 @@ class TestEmptyResponseDiagnostics:
         mock_chat_class.return_value.invoke.return_value = response
 
         with caplog.at_level("ERROR"):
-            result = llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal")
+            result = llm._llm_google("gemini-3.8-flash", "Test prompt", 500, "low")
 
         assert result == ""
+        assert "gemini-3.8-flash" in caplog.text
         assert "reasoning" in caplog.text
         assert "thinking_level" in caplog.text
 

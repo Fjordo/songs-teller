@@ -136,7 +136,7 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 {
     "mode": "google",
     "language": "it",
-    "narration_length": "extended",
+    "narration_length": "medium",
     "google": {
         "llm_model": "gemini-3.8-flash",
         "thinking_level": "low",

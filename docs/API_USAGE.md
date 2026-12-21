@@ -23,6 +23,9 @@ set and its sourced music notes.
 The server starts on `http://localhost:5000` (all interfaces — restrict with
 `host="127.0.0.1"` in `api.py` if only local access is needed).
 
+Flask's Werkzeug server logs HTTP requests and their response status under the
+`werkzeug` logger.
+
 ## Authentication
 
 Authentication is **optional**. Set the `API_KEY` environment variable to enable it:
