@@ -177,8 +177,8 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 | `language` | `it` or `en`. Picks the prompt file, the Google voice and the abbreviation rules. |
 | `narration_length` | `short` (~15 s, 40 words), `medium` (~30 s, 85 words), `long` (~45 s, 125 words) or `extended` (~100 s, 275 words). Also caps the model's output tokens, so a shorter setting means a shorter wait between sets. The word budgets assume the configured `speaking_rate`; raising it means more words in the same gap, not a shorter one. |
 | `google.llm_model` | Gemini model. The default is `gemini-3.8-flash`. |
-| `musicbrainz` | Enables background metadata lookups when `true`. Enabled in the bundled configuration. |
-| `memory.enabled` | `true` (default) gives the speaker the earlier sets of the night. `--no-memory` overrides it at startup. |
+| `musicbrainz` | Adds metadata about the tracks in the current set. Enabled in the bundled configuration. |
+| `memory.enabled` | Brings earlier tracks and completed broadcasts into the current set's context. Defaults to `true`. `--no-memory` overrides it at startup. |
 | `memory.window_minutes` | Range for recent track callbacks (default `30`). |
 | `memory.evening_minutes` | Range for the evening's artists and broadcasts (default `360`). Broadcasts are dated at playback. |
 | `memory.max_sessions` | Maximum recent sets used for track callbacks (default `4`). |
@@ -192,6 +192,8 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 Gemini 3.8 Flash uses `thinking_level: "low"` and has extra room in its token budget for reasoning. The spoken word budget stays the same. Generation uses one model call per set under normal operation. [Active project limits in Google AI Studio](https://aistudio.google.com/rate-limit)
 
 ### Musical facts
+
+The two settings work independently. You can use MusicBrainz metadata with memory disabled, or keep the speaker's memory with MusicBrainz disabled. Editorial notes from `config/music_notes.json` are available in either case. For example, MusicBrainz can supply a recording's release year, while memory tracks whether the speaker has already mentioned that fact on air.
 
 With `musicbrainz: true`, receiving a new track queues its artist and title for MusicBrainz. The app allows one request per second and caches results locally in `data/musicbrainz.sqlite3`. Closing a set uses the results already on disk. A missing, ambiguous or unavailable lookup leaves the speaker free to connect the tracks using the running order. [MusicBrainz API usage](https://musicbrainz.org/doc/MusicBrainz_API/FAQ) is free for non-commercial use.
 

@@ -18,7 +18,9 @@ python -m songs_teller.api
 
 Both accept `--memory` and `--no-memory`, which override `memory.enabled` in
 `config.json` for that run. With memory disabled, the speaker uses the current
-set and its sourced music notes.
+set, editorial notes and any facts available through the separate `musicbrainz`
+setting. MusicBrainz supplies track metadata, while speaker memory supplies
+earlier tracks and completed broadcasts.
 
 The server starts on `http://localhost:5000` (all interfaces — restrict with
 `host="127.0.0.1"` in `api.py` if only local access is needed).
