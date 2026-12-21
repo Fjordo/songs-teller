@@ -6,7 +6,7 @@
 
 - **Real-time song tracking** — add songs to a session via a simple REST API
 - **Session management** — tracks start time, duration, and song history; detects duplicates
-- **AI commentary** — generates radio DJ-style narration using Google Gemini or local Ollama
+- **AI commentary** — Google Gemini or local Ollama writes for Nico Riva, a curious late-night radio host with a dry sense of humour
 - **Text-to-Speech** — synthesises audio via Google Cloud TTS or a Chatterbox-compatible service
 - **Italian or English** — one `language` setting picks the prompt, the voice and the text rules
 - **Narration length** — `short` (~15 s), `medium` (~30 s), `long` (~45 s) or `extended` (~100 s, 275 words), which also bounds generation time
@@ -17,7 +17,7 @@
 - **Async processing** — closing a set returns immediately while script generation and audio run in the background
 - **Audio buffering** — pre-generates commentary for the next session while the current one is playing
 - **Optional authentication** — protect the API with a static key via `API_KEY` env variable
-- **Customisable prompt** — edit `config/prompt.it.txt` to change the AI persona and style
+- **Customisable prompt** — edit `config/prompt.it.txt` (Italian) or `config/prompt.txt` (English) to change the host's persona and style
 
 ## Architecture
 
