@@ -111,6 +111,14 @@ class TestStartupBanner:
         ]
 
     @patch("songs_teller.api.create_app")
+    def test_banner_reports_both_memory_windows_and_persistence(self, mock_create_app, capsys):
+        memory = {"window_minutes": 45, "evening_minutes": 240, "persist": False}
+        with patch.dict(api.config, {"memory": memory}):
+            api.main([])
+
+        assert "Memory: ON | Tracks: 45 min | Broadcasts: 240 min | Disk: OFF" in capsys.readouterr().out
+
+    @patch("songs_teller.api.create_app")
     def test_grounding_reaches_the_banner(self, mock_create_app, capsys, monkeypatch):
         """La riga che oggi ci e' mancata di piu'."""
         monkeypatch.setenv("GOOGLE_AI_STUDIO_API_KEY", "AIzaSyQualcosa0000WXYZ")

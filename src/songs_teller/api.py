@@ -12,7 +12,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 from flask import Flask
 
 from songs_teller.config import config, load_config, loaded_dotenv
-from songs_teller.history import DEFAULT_WINDOW_MINUTES, is_enabled, set_enabled
+from songs_teller.history import is_enabled, is_persisted, memory_windows, set_enabled
 from songs_teller.language import get_language, resolve_google_voice
 from songs_teller.llm import DEFAULT_GOOGLE_MODEL, DEFAULT_LOCAL_MODEL, DEFAULT_MODE
 from songs_teller.narration import resolve_narration_length
@@ -31,6 +31,7 @@ logger = logging.getLogger(__name__)
 #: config.json must never drop it from the banner by forgetfulness.
 _FIELD_LABELS = {
     "search_grounding": "Grounding",
+    "musicbrainz": "MusicBrainz",
     "thinking_level": "Thinking",
     "tts_key_path": "TTS key",
     "llm_api_url": "LLM URL",
@@ -202,8 +203,12 @@ def main(argv: Optional[List[str]] = None) -> None:
         print(f"  TTS:   Chatterbox @ {mode_config.get('tts_api_url', 'N/A')}")
     print(f"  Lang:  {language} | Narration: {config.get('narration_length', 'medium')} (~{narration['seconds']}s)")
     print(f"  Audio: {'ON' if config.get('play_audio') else 'OFF'} | Buffer: {'ON' if config.get('buffer_audio') else 'OFF'}")
-    memory_window = (config.get("memory") or {}).get("window_minutes", DEFAULT_WINDOW_MINUTES)
-    print(f"  Memory: {f'ON (last {memory_window} min)' if is_enabled() else 'OFF'}")
+    if is_enabled():
+        track_minutes, broadcast_minutes = memory_windows()
+        persistence = "ON" if is_persisted() else "OFF"
+        print(f"  Memory: ON | Tracks: {track_minutes} min | Broadcasts: {broadcast_minutes} min | Disk: {persistence}")
+    else:
+        print("  Memory: OFF")
     rows = _credential_rows() if mode == "google" else []
     rows += _setting_rows(mode_config, _SHOWN_IN_MODE_SECTION)
     rows += _setting_rows(config, _SHOWN_AT_TOP_LEVEL)

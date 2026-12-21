@@ -236,13 +236,7 @@ def register_routes(app: Flask) -> None:
 
     @app.route("/api/session", methods=["DELETE"])
     def discard_session():
-        """
-        Throw the current set away without commenting it.
-
-        This is what ``POST /api/session/reset`` used to do with
-        ``process: false`` — a different operation all along, not a mode of
-        closing the set.
-        """
+        """Discard the current set without generating commentary."""
         try:
             with _session_lock:
                 song_count = len(current_session["songs"])
@@ -263,13 +257,7 @@ def register_routes(app: Flask) -> None:
 
     @app.route("/api/history", methods=["DELETE"])
     def forget_history():
-        """
-        Forget the earlier sets of the night, on disk as well.
-
-        This is the context the LLM actually carries: the rolling window that
-        reaches the prompt as ``{recent_context}``. Unloading a model never
-        cleared it, because the model never held it.
-        """
+        """Clear the speaker's track and broadcast history."""
         try:
             history.clear()
             logger.info("Session history cleared")

@@ -6,6 +6,32 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Releases before 1.6.0 predate this file; see the git history for those.
 
+## [Unreleased]
+
+### Added
+
+- MusicBrainz prefetch and a local metadata cache for tracks, plus sourced
+  editorial notes under `config/music_notes.json`.
+
+### Changed
+
+- Gemini 3.8 Flash is the default Google model. Google Search is opt-in.
+- The speaker's history supplies recent tracks, the latest completed broadcast,
+  and topics and used facts from the broadcast window. Set closure records the
+  playlist and completed playback records the script, including buffered audio.
+- Older history files still supply recent tracks. Scripts from those files
+  count as broadcasts only if a playback receipt had been recorded.
+
+### Removed
+
+- Removed the internal paths that could store commentary at set closure or add
+  it without the playback receipt.
+
+### Fixed
+
+- An explicit history reset removes persisted history regardless of the
+  current memory and persistence settings.
+
 ## [1.7.0] - 2026-09-08
 
 Storytelling: the speaker remembers the night, checks its facts against Google
@@ -13,8 +39,8 @@ Search and is given room for a monologue instead of a recap.
 
 ### Added
 
-- Session memory (`history.py`): each closed session — its songs and the
-  commentary that was actually spoken — is kept in a rolling window of the last
+- Session memory (`history.py`): each closed session, with its songs and the
+  generated commentary, is kept in a rolling window of the last
   `memory.window_minutes` (default 30) and handed to the next prompt as
   `{recent_context}`. The speaker can call back to an earlier track and is told
   not to repeat an anecdote it has already used tonight.
@@ -24,10 +50,8 @@ Search and is given room for a monologue instead of a recap.
 - `--memory` / `--no-memory` on the `songs-teller` command line, overriding
   `memory.enabled` for a night without editing the configuration. The startup
   banner reports which one is in force.
-- `google.search_grounding` (default `true`): Gemini 3.x models check dates,
-  anniversaries and news against Google Search before writing them. Free on the
-  AI Studio tier, and the answer to "actual news about the tracks" without
-  inventing any. Models that do not support the tool — `gemma-4-31b-it` — are
+- `google.search_grounding` (initially enabled by default) allows Gemini models
+  to use Google Search when writing the script. Models that reject the tool are
   retried ungrounded rather than failing.
 - `narration_length: "extended"` (~100 s, 250 words) for a monologue with a
   real arc. It is the new default in the shipped configuration.

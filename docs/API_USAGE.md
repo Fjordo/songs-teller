@@ -16,9 +16,9 @@ songs-teller
 python -m songs_teller.api
 ```
 
-Both accept `--memory` / `--no-memory`, which override `memory.enabled` in
-`config.json` for that run: with the memory off, every set is commented on its
-own, with no knowledge of the previous ones.
+Both accept `--memory` and `--no-memory`, which override `memory.enabled` in
+`config.json` for that run. With memory disabled, the speaker uses the current
+set and its sourced music notes.
 
 The server starts on `http://localhost:5000` (all interfaces — restrict with
 `host="127.0.0.1"` in `api.py` if only local access is needed).
@@ -92,7 +92,9 @@ X-Api-Key: your-secret-key
 }
 ```
 
-Both fields are required and must not exceed **200 characters**.
+Both fields must be nonempty strings of up to **200 characters**. When
+`musicbrainz` is enabled, accepting a new track queues a background lookup.
+The response returns independently of the lookup.
 
 **Response — success:**
 
@@ -166,12 +168,16 @@ and TTS run **asynchronously** in the background.
 
 An empty set answers 200 with `"songs_commented": 0` and reaches no LLM.
 
+With memory enabled, the speaker records the track list at set close. The
+script and its facts enter broadcast history after audio playback finishes.
+With `buffer_audio: true`, playback takes place during the next nonempty set's
+comment break.
+
 ---
 
 ### DELETE /api/session
 
-Throw the current set away without commenting it. This is what
-`POST /api/session/reset` used to do with `"process": false`.
+Discard the current set without generating commentary.
 
 **Response:**
 
@@ -187,11 +193,9 @@ Throw the current set away without commenting it. This is what
 
 ### DELETE /api/history
 
-Forget the earlier sets of the night, on disk as well.
-
-This clears the recent playlist and the evening's broadcast history in
-`data/history.json`. Track callbacks use `memory.window_minutes`, while
-broadcast topics and used facts use `memory.evening_minutes`.
+Clear the speaker's track and broadcast history and remove the saved
+`data/history.json`, including when memory is disabled for this run. The current
+playlist and the MusicBrainz cache are independent of this history.
 
 **Response:**
 
@@ -212,8 +216,7 @@ Only `"local"` mode has a model to unload — in `"google"` mode the LLM is a
 remote service — so any other mode answers **409** rather than reaching for
 localhost. An Ollama that cannot be reached answers **502**.
 
-Note that this frees memory; it clears no context. The context lives in the
-history window above, and unloading the model never touched it.
+Use `DELETE /api/history` to clear the speaker's history.
 
 **Response:**
 
@@ -236,11 +239,18 @@ Edit `config/config.json` to switch between Google (cloud) and local modes:
   "save_session": false,
   "play_audio": true,
   "buffer_audio": false,
-  "memory": { "enabled": true, "window_minutes": 30 }
+  "musicbrainz": true,
+  "memory": {
+    "enabled": true,
+    "window_minutes": 30,
+    "evening_minutes": 360,
+    "max_sessions": 4,
+    "persist": true
+  }
 }
 ```
 
-`memory` is what the speaker remembers of the earlier sets of the night; the
-README covers it and the rest of the keys in full.
+See the [session memory guide](../README.md#session-memory) for the history
+windows and [musical facts](../README.md#musical-facts) for lookup and note setup.
 
 See `config/.env.example` for all environment variables.

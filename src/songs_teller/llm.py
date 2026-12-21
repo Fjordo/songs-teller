@@ -5,13 +5,13 @@ LLM integration — Google Gemini and local Ollama.
 import logging
 import os
 import sys
-from typing import Dict, List, Optional
+from typing import Dict, FrozenSet, List, Optional
 
 import requests
 from langchain_google_genai import ChatGoogleGenerativeAI
 
 from songs_teller.config import config
-from songs_teller.history import history
+from songs_teller.history import CommentaryContext, history
 from songs_teller.music_facts import MusicFact, music_facts
 from songs_teller.narration import build_prompt, enforce_length, parse_script, resolve_narration_length
 from songs_teller.tts import speak_text
@@ -33,19 +33,10 @@ HTTP_TIMEOUT = 240  # seconds — max wait for LLM server response
 DEFAULT_THINKING_LEVEL = "minimal"
 FLASH_38_REASONING_HEADROOM = 300
 
-# Google Search grounding, the built-in tool Gemini 3.x models accept. It is
-# what lets the speaker mention an anniversary or a live date without inventing
-# it — the alternative is trusting the model's training cut-off. Open models
-# served through the same API (Gemma) do not support it; the call degrades to
-# an ungrounded one rather than failing.
+# Optional Google Search tool for configurations that explicitly enable it.
 GOOGLE_SEARCH_TOOL = {"google_search": {}}
 
-# True once Google Search has answered 429 to a grounded call. The tool is
-# metered apart from the model — the free tier runs out of it long before the
-# model's own quota, and the AI Studio dashboard shows none of that — so asking
-# again on the next set would only buy the SDK's own retry stall before the
-# same fallback. A restart clears it, which is also what picks up a newly
-# enabled billing account.
+# Skip Search for the rest of the process after a grounded request hits a quota.
 _grounding_out_of_quota = False
 
 
@@ -70,9 +61,10 @@ def process_with_llm(songs: List[Dict[str, str]]) -> None:
         model = mode_config.get("llm_model", DEFAULT_GOOGLE_MODEL if mode == "google" else DEFAULT_LOCAL_MODEL)
 
         narration = resolve_narration_length()
-        facts = _available_facts(songs, entry)
+        context = _session_context(entry)
+        facts = _available_facts(songs, context.aired_fact_ids)
         final_prompt = build_prompt(
-            songs, narration, recent_context=_recent_context(entry), facts=facts
+            songs, narration, recent_context=context.text, facts=facts
         )
 
         content = _call_llm(
@@ -119,28 +111,22 @@ def record_playback(receipt: Dict) -> None:
         logger.warning("Could not record the commentary in memory: %s", e)
 
 
-def _available_facts(songs: List[Dict[str, str]], current: Dict) -> Dict[str, MusicFact]:
+def _available_facts(songs: List[Dict[str, str]], aired_fact_ids: FrozenSet[str]) -> Dict[str, MusicFact]:
     try:
-        facts = music_facts.for_set(songs, history.aired_fact_ids(exclude=current))
+        facts = music_facts.for_set(songs, aired_fact_ids)
         return {f"F{index}": fact for index, fact in enumerate(facts, 1)}
     except Exception as e:
         logger.warning("Could not build musical context: %s", e)
         return {}
 
 
-def _recent_context(current: Dict) -> str:
-    """
-    Render what the speaker already knows, minus the set it is about to cover.
-
-    ``current`` is already in the window — it was recorded first so a failed
-    call still leaves a trace — and feeding it back as "earlier" would have the
-    speaker introducing the songs as old news.
-    """
+def _session_context(current: Dict) -> CommentaryContext:
+    """Read the context for the set just recorded."""
     try:
-        return history.format_context(exclude=current)
+        return history.context(exclude=current)
     except Exception as e:
         logger.warning("Could not build session memory: %s", e)
-        return ""
+        return CommentaryContext()
 
 
 def _call_llm(
@@ -196,7 +182,7 @@ def _llm_google(
     prompt: str,
     max_output_tokens: Optional[int] = None,
     thinking_level: Optional[str] = DEFAULT_THINKING_LEVEL,
-    search_grounding: bool = True,
+    search_grounding: bool = False,
 ) -> Optional[str]:
     """
     Call a Google model via LangChain.
@@ -269,7 +255,7 @@ def _invoke_google(
                     _grounding_out_of_quota = True
                 logger.warning(
                     "Model %s %s (%s). "
-                    "Retrying ungrounded — facts will come from training data only.",
+                    "Retrying without Google Search.",
                     model,
                     "has no Google Search quota left" if out_of_quota
                     else "rejected Google Search grounding",
@@ -298,13 +284,7 @@ def _is_unsupported_parameter_error(error: Exception) -> bool:
 
 
 def _is_quota_error(error: Exception) -> bool:
-    """
-    True when the API refused the request because a quota is exhausted.
-
-    On the free tier this is nearly always Google Search rather than the model:
-    the tool has a budget of its own, and a grounded call fails with it long
-    before the model's requests-per-day run out.
-    """
+    """Recognize a quota refusal from model inference or Google Search."""
     message = str(error).lower()
     return "resource_exhausted" in message or (
         "429" in message and "quota" in message

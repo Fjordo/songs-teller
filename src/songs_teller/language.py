@@ -97,13 +97,7 @@ def get_prompt_file(language: Optional[str] = None) -> str:
 
 
 def get_context_labels(language: Optional[str] = None) -> Dict[str, str]:
-    """
-    Return the memory-block headings for the given (or configured) language.
-
-    Returns:
-        A dict with 'header', 'played', 'said', 'minute_ago' and 'minutes_ago'
-        keys
-    """
+    """Return the track and broadcast context labels for the selected language."""
     language = language if language in CONTEXT_LABELS else get_language()
     return CONTEXT_LABELS.get(language, CONTEXT_LABELS[DEFAULT_LANGUAGE])
 

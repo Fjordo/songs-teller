@@ -26,6 +26,7 @@ from google.cloud import texttospeech
 from google.oauth2 import service_account
 
 from songs_teller.config import config
+from songs_teller.history import is_persisted
 from songs_teller.language import get_language, resolve_google_voice
 from songs_teller.text_prep import (
     apply_respellings,
@@ -103,8 +104,7 @@ def _publish_buffer(audio: Path, ext: str, receipt: Optional[Dict]) -> None:
         audio.replace(target)
         if receipt:
             _buffer_receipts[ext] = receipt
-            memory_options = config.get("memory", {})
-            if not isinstance(memory_options, dict) or memory_options.get("persist", True):
+            if is_persisted():
                 temporary = metadata.with_suffix(".json.tmp")
                 temporary.write_text(json.dumps(receipt, ensure_ascii=False), encoding="utf-8")
                 temporary.replace(metadata)

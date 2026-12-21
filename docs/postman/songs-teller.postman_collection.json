@@ -79,6 +79,7 @@
     {
       "name": "session/comment",
       "request": {
+        "description": "Close the current set and generate commentary in the background. Track history is recorded at set close. Broadcast history is recorded after playback, including buffered audio.",
         "method": "POST",
         "header": [],
         "body": {
@@ -127,6 +128,7 @@
     {
       "name": "history (forget)",
       "request": {
+        "description": "Clear the track and broadcast history in memory and on disk. The current playlist and MusicBrainz cache are unaffected.",
         "method": "DELETE",
         "header": [],
         "url": {

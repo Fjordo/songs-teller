@@ -429,7 +429,7 @@ class TestSearchGrounding:
         mock_env_get.return_value = "test_api_key"
         mock_chat_class.return_value.invoke.return_value = MagicMock(content="Ok")
 
-        llm._llm_google("gemini-3.5-flash", "Test prompt", 500, "minimal")
+        llm._llm_google("gemini-3.5-flash", "Test prompt", 500, "minimal", search_grounding=True)
 
         _, kwargs = mock_chat_class.return_value.invoke.call_args
         assert kwargs["tools"] == [llm.GOOGLE_SEARCH_TOOL]
@@ -457,7 +457,7 @@ class TestSearchGrounding:
         ]
         mock_chat_class.return_value = client
 
-        result = llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal")
+        result = llm._llm_google("gemma-4-31b-it", "Test prompt", 500, "minimal", search_grounding=True)
 
         assert result == "Test response"
         assert "tools" not in client.invoke.call_args[1]
@@ -475,7 +475,7 @@ class TestSearchGrounding:
         ]
         mock_chat_class.return_value = client
 
-        result = llm._llm_google("some-model", "Test prompt", 500, "minimal")
+        result = llm._llm_google("some-model", "Test prompt", 500, "minimal", search_grounding=True)
 
         assert result == "Test response"
         assert "thinking_level" not in mock_chat_class.call_args[1]
@@ -514,10 +514,9 @@ class TestSessionMemory:
 
         llm.process_with_llm(sample_songs)
 
-        remembered = store.recent()
-        assert len(remembered) == 1
-        assert remembered[0]["commentary"] == "Che set."
-        assert remembered[0]["songs"][0]["title"] == sample_songs[0]["title"]
+        context = store.context().text
+        assert "Che set." in context
+        assert sample_songs[0]["title"] in context
 
     @patch("songs_teller.llm.speak_text", return_value=False)
     @patch("songs_teller.llm._llm_google")
@@ -534,12 +533,13 @@ class TestSessionMemory:
         prompt = mock_llm_google.call_args.args[1]
         assert "Nuova Delhi" in prompt
         assert mock_speak.call_args.args[0] == "I RPWL registrarono a Nuova Delhi."
-        assert not store.aired_fact_ids()
-        assert not store.recent()[0]["commentary"]
+        context = store.context()
+        assert not context.aired_fact_ids
+        assert "I RPWL registrarono a Nuova Delhi." not in context.text
 
         receipt = mock_speak.call_args.args[1]
         llm.record_playback(receipt)
-        assert store.aired_fact_ids() == ["rpwl-world-through-my-eyes-new-delhi"]
+        assert store.context().aired_fact_ids == {"rpwl-world-through-my-eyes-new-delhi"}
 
         llm.process_with_llm(songs)
         prompt = mock_llm_google.call_args.args[1]
@@ -557,7 +557,7 @@ class TestSessionMemory:
 
         llm.process_with_llm(sample_songs)
 
-        assert len(store.recent()) == 1
+        assert sample_songs[0]["title"] in store.context().text
 
     @patch("songs_teller.llm.speak_text")
     @patch("songs_teller.llm._llm_google")
@@ -625,7 +625,7 @@ class TestGroundingQuota:
         ]
         mock_chat_class.return_value = client
 
-        result = llm._llm_google("gemini-3.5-flash-lite", "Test prompt", 500, "minimal")
+        result = llm._llm_google("gemini-3.5-flash-lite", "Test prompt", 500, "minimal", search_grounding=True)
 
         assert result == "Test response"
         assert "tools" not in client.invoke.call_args[1]
@@ -646,11 +646,11 @@ class TestGroundingQuota:
         ]
         mock_chat_class.return_value = client
 
-        llm._llm_google("gemini-3.5-flash-lite", "Test prompt", 500, "minimal")
+        llm._llm_google("gemini-3.5-flash-lite", "Test prompt", 500, "minimal", search_grounding=True)
         assert llm._grounding_out_of_quota is True
 
         client.invoke.reset_mock()
-        result = llm._llm_google("gemini-3.5-flash-lite", "Next set", 500, "minimal")
+        result = llm._llm_google("gemini-3.5-flash-lite", "Next set", 500, "minimal", search_grounding=True)
 
         assert result == "Second"
         assert client.invoke.call_count == 1

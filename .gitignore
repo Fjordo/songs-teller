@@ -62,4 +62,5 @@ data/sessions/*.json
 
 # Rolling memory of the night — runtime state, not source
 data/history.json
+data/history.tmp
 data/musicbrainz.sqlite3*

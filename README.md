@@ -1,6 +1,6 @@
 # Songs Teller
 
-**Songs Teller** is an intelligent audio session tracker for DJs. It receives real-time song information via REST API, accumulates a session, and when the session is reset it uses an LLM (Google Gemini or local Ollama) to generate DJ-style commentary about the played music, then synthesises it to audio via Google Cloud TTS or a local Chatterbox-compatible service.
+**Songs Teller** receives tracks over a REST API. When the current set closes, Google Gemini or local Ollama writes a radio script, which Google Cloud TTS or a local Chatterbox-compatible service reads aloud.
 
 ## Features
 
@@ -14,7 +14,7 @@
 - **Sourced facts** — MusicBrainz metadata and editorial notes provide material for the commentary
 - **Speech-ready text** — markdown, emoji and abbreviations are stripped or expanded before synthesis
 - **Pronunciation lexicon** — teach the voice how to say "Radiohead" instead of reading it letter by letter
-- **Async processing** — session resets return immediately; LLM + TTS run in the background
+- **Async processing** — closing a set returns immediately while script generation and audio run in the background
 - **Audio buffering** — pre-generates commentary for the next session while the current one is playing
 - **Optional authentication** — protect the API with a static key via `API_KEY` env variable
 - **Customisable prompt** — edit `config/prompt.it.txt` to change the AI persona and style
@@ -41,10 +41,12 @@ songs-teller/
 │   ├── config.json              # main configuration (mode, language, models, voices…)
 │   ├── prompt.it.txt            # LLM instruction template — Italian
 │   ├── prompt.txt               # LLM instruction template — English
+│   ├── music_notes.json         # sourced editorial notes by track and version
 │   ├── pronunciations.json      # pronunciation lexicon for artist names
 │   └── .env.example             # environment variables template
 ├── data/
 │   ├── history.json             # rolling memory of the night (gitignored)
+│   ├── musicbrainz.sqlite3      # metadata lookup cache (gitignored)
 │   └── sessions/                # saved session JSON files (gitignored)
 ├── docs/
 │   ├── API_USAGE.md
@@ -61,7 +63,8 @@ songs-teller/
 │       ├── config.py            # configuration loader
 │       ├── language.py          # language profiles → prompt file, voice, locale
 │       ├── narration.py         # prompt building and length budgets
-│       ├── history.py           # rolling memory of the recent sets
+│       ├── history.py           # played tracks and confirmed broadcasts
+│       ├── music_facts.py       # MusicBrainz lookups and editorial notes
 │       ├── text_prep.py         # track cleanup, TTS sanitization, pronunciations
 │       ├── llm.py               # LLM provider dispatch (Google / Ollama)
 │       ├── tts.py               # TTS integration (Google / Chatterbox)
@@ -179,7 +182,7 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 | `musicbrainz` | Enables background metadata lookups when `true`. Enabled in the bundled configuration. |
 | `memory.enabled` | `true` (default) gives the speaker the earlier sets of the night. `--no-memory` overrides it at startup. |
 | `memory.window_minutes` | Range for recent track callbacks (default `30`). |
-| `memory.evening_minutes` | Range for broadcast topics and used facts (default `360`). |
+| `memory.evening_minutes` | Range for the evening's artists and broadcasts (default `360`). Broadcasts are dated at playback. |
 | `memory.max_sessions` | Maximum recent sets used for track callbacks (default `4`). |
 | `memory.persist` | `true` (default) mirrors the window to `data/history.json`, so a restart mid-evening does not wipe it. |
 | `google.thinking_level` | Reasoning effort. Defaults to `low` for Gemini 3.8 Flash and `minimal` for the older Flash-Lite model. |
@@ -198,9 +201,9 @@ Add verified anecdotes to `config/music_notes.json` with a stable `id`, the trac
 
 ### Session memory
 
-The next prompt includes recent tracks, the last script that finished playing and a compact list of artists and topics from the last six hours. Facts already used on air are excluded from the available notes for that evening. History is recorded after playback, including when a buffered script plays in the next break. Earlier history files still supply track lists. Their commentary predates playback confirmation.
+Each closed set adds its track list to the speaker's history. A script adds its topic and used facts only after playback finishes, including when audio is buffered for the next break. By default the prompt receives track callbacks from the last 30 minutes and artists, topics and the latest completed broadcast from the last six hours. Facts used during that broadcast window are excluded from the next set's notes.
 
-The rolling history is written to `data/history.json` when `memory.persist` is enabled.
+With `memory.persist` enabled, the history survives restarts in `data/history.json`. Upgrading from an earlier version preserves compatible track lists. Only entries with playback confirmation count as broadcasts.
 
 To comment every set on its own, turn the memory off — either in `config.json` (`memory.enabled`) or, for one night only, on the command line:
 
@@ -209,7 +212,7 @@ songs-teller --no-memory   # every set stands alone
 songs-teller --memory      # the default, stated explicitly
 ```
 
-The startup banner shows which one is in force.
+The startup banner shows the two active windows and whether history is written to disk. To clear stored history, use the [history endpoint](docs/API_USAGE.md#delete-apihistory).
 
 #### 3. Google Cloud credentials (Google mode only)
 
