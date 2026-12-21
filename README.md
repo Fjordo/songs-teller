@@ -199,6 +199,8 @@ With `musicbrainz: true`, receiving a new track queues its artist and title for 
 
 Add verified anecdotes to `config/music_notes.json` with a stable `id`, the track's `artist` and `title`, the `it` and `en` texts and a `source` URL. Match the title as received, including version tags, and reuse the same fact ID if it applies to multiple versions. The prompt uses up to two facts, prioritizing those notes. Custom templates can opt in via `{music_facts}`. The bundled templates return the script, topic and identifiers for the facts used. The speech engine receives just the script.
 
+The bundled editorial notes cover every track in the [example set](docs/examples/sample_songs_list.json), along with other rock, pop and Italian songs.
+
 ### Session memory
 
 Each closed set adds its track list to the speaker's history. A script adds its topic and used facts only after playback finishes, including when audio is buffered for the next break. By default the prompt receives track callbacks from the last 30 minutes and artists, topics and the latest completed broadcast from the last six hours. Facts used during that broadcast window are excluded from the next set's notes.
