@@ -111,19 +111,27 @@ class TestStartupBanner:
         ]
 
     @patch("songs_teller.api.create_app")
-    def test_grounding_reaches_the_banner(self, mock_create_app, capsys, monkeypatch):
-        """La riga che oggi ci e' mancata di piu'."""
+    def test_banner_reports_both_memory_windows_and_persistence(self, mock_create_app, capsys):
+        memory = {"window_minutes": 45, "evening_minutes": 240, "persist": False}
+        with patch.dict(api.config, {"memory": memory}):
+            api.main([])
+
+        assert "Memory: ON | Tracks: 45 min | Broadcasts: 240 min | Disk: OFF" in capsys.readouterr().out
+
+    @patch("songs_teller.api.create_app")
+    def test_google_model_and_thinking_level_reach_the_banner(self, mock_create_app, capsys, monkeypatch):
         monkeypatch.setenv("GOOGLE_AI_STUDIO_API_KEY", "AIzaSyQualcosa0000WXYZ")
         with patch.dict(api.config,
                         {"mode": "google",
-                         "google": {"llm_model": "gemini-3.5-flash-lite",
-                                    "search_grounding": False}}):
+                         "google": {"llm_model": "gemini-3.8-flash",
+                                    "thinking_level": "low"}}):
             api.main([])
 
         out = capsys.readouterr().out
         # The column is as wide as the longest label in the whole banner, so
         # asserting the padding here means a new config key breaks this test.
-        assert re.search(r"Grounding: +OFF", out)
+        assert re.search(r"Thinking: +low", out)
+        assert "Google (gemini-3.8-flash)" in out
         assert "...WXYZ" in out
 
 

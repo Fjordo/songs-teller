@@ -41,14 +41,18 @@ CONTEXT_LABELS = {
     "it": {
         "header": "CONTESTO — cosa è già successo stasera:",
         "played": "Brani già suonati nei set precedenti:",
-        "said": "Cose che hai già raccontato — non ripeterle, semmai richiamale:",
+        "said": "Ultimo intervento andato in onda, solo per continuità:",
+        "artists": "Artisti già passati stasera:",
+        "topics": "Argomenti già trattati, da evitare:",
         "minute_ago": "un minuto fa",
         "minutes_ago": "{minutes} minuti fa",
     },
     "en": {
         "header": "CONTEXT — what has already happened tonight:",
         "played": "Songs played in earlier sets:",
-        "said": "Things you already told — do not repeat them, call back to them at most:",
+        "said": "Last broadcast script, for continuity:",
+        "artists": "Artists already played tonight:",
+        "topics": "Topics already covered, to avoid:",
         "minute_ago": "a minute ago",
         "minutes_ago": "{minutes} minutes ago",
     },
@@ -93,13 +97,7 @@ def get_prompt_file(language: Optional[str] = None) -> str:
 
 
 def get_context_labels(language: Optional[str] = None) -> Dict[str, str]:
-    """
-    Return the memory-block headings for the given (or configured) language.
-
-    Returns:
-        A dict with 'header', 'played', 'said', 'minute_ago' and 'minutes_ago'
-        keys
-    """
+    """Return the track and broadcast context labels for the selected language."""
     language = language if language in CONTEXT_LABELS else get_language()
     return CONTEXT_LABELS.get(language, CONTEXT_LABELS[DEFAULT_LANGUAGE])
 

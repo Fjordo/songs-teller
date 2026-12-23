@@ -1,6 +1,4 @@
-"""
-Tests for the memory of the night — the rolling window of recent sessions.
-"""
+"""Tests for the speaker's track and broadcast history."""
 
 import json
 from datetime import datetime, timedelta
@@ -8,188 +6,196 @@ from datetime import datetime, timedelta
 import pytest
 
 from songs_teller.config import config
-from songs_teller.history import SessionHistory, is_enabled, set_enabled
+from songs_teller.history import CommentaryContext, SessionHistory, is_enabled, set_enabled
 
 
 @pytest.fixture
-def clean_config():
-    """Run against a config we fully control, then restore the shared one."""
-    snapshot = dict(config)
-    config.clear()
-    config["language"] = "it"
-    yield config
-    config.clear()
-    config.update(snapshot)
+def clean_config(monkeypatch):
+    monkeypatch.setitem(config, "memory", {})
+    monkeypatch.setitem(config, "language", "it")
+    return config
 
 
 @pytest.fixture
 def store(tmp_path, clean_config):
-    """A history that persists into a temporary directory."""
     return SessionHistory(path=tmp_path / "history.json")
 
 
-def _aged(store, entry, minutes):
-    """Backdate an entry, the way real time would have."""
-    entry["at"] = (datetime.now() - timedelta(minutes=minutes)).isoformat()
+def _played(store, artist, title, minutes_ago=0):
+    entry = store.remember([{"artist": artist, "title": title}])
+    if minutes_ago:
+        entry["at"] = (datetime.now() - timedelta(minutes=minutes_ago)).isoformat()
     return entry
 
 
-class TestRemember:
-    """Tests for recording sessions."""
+def test_songs_are_remembered_before_the_commentary_exists(store):
+    entry = _played(store, "Radiohead", "Karma Police")
 
-    def test_songs_are_recorded_before_the_commentary_exists(self, store):
-        entry = store.remember([{"artist": "Radiohead", "title": "Karma Police"}])
-
-        assert store.recent() == [entry]
-        assert entry["commentary"] == ""
-
-    def test_commentary_is_attached_afterwards(self, store):
-        entry = store.remember([{"artist": "Queen", "title": "Bohemian Rhapsody"}])
-        store.attach_commentary(entry, "Che set.")
-
-        assert store.recent()[0]["commentary"] == "Che set."
-
-    def test_clear_forgets_everything(self, store):
-        store.remember([{"artist": "Queen", "title": "Bohemian Rhapsody"}])
-        store.clear()
-
-        assert store.recent() == []
+    assert "Radiohead - Karma Police" in store.context().text
+    assert "aired_at" not in entry
+    assert "commentary" not in entry
 
 
-class TestWindow:
-    """Only the recent past is worth remembering."""
+def test_only_confirmed_playback_reaches_context(store):
+    entry = _played(store, "Queen", "Bohemian Rhapsody")
+    assert not store.context().aired_fact_ids
 
-    def test_entries_older_than_the_window_drop_out(self, store):
-        old = _aged(store, store.remember([{"artist": "Abba", "title": "SOS"}]), 45)
-        recent = store.remember([{"artist": "Blur", "title": "Song 2"}])
+    store.mark_aired(entry["id"], "Che set.", "Il singolo dei Queen", ["queen-fact"])
 
-        remembered = store.recent()
-
-        assert recent in remembered
-        assert old not in remembered
-
-    def test_window_is_configurable(self, store, clean_config):
-        clean_config["memory"] = {"window_minutes": 90}
-        old = _aged(store, store.remember([{"artist": "Abba", "title": "SOS"}]), 45)
-
-        assert old in store.recent()
-
-    def test_only_the_last_sessions_reach_the_prompt(self, store, clean_config):
-        clean_config["memory"] = {"max_sessions": 2}
-        for title in ("One", "Two", "Three"):
-            store.remember([{"artist": "Band", "title": title}])
-
-        titles = [e["songs"][0]["title"] for e in store.recent()]
-        assert titles == ["Two", "Three"]
-
-    def test_current_session_can_be_excluded(self, store):
-        earlier = store.remember([{"artist": "Abba", "title": "SOS"}])
-        current = store.remember([{"artist": "Blur", "title": "Song 2"}])
-
-        assert store.recent(exclude=current) == [earlier]
+    text, facts = store.context()
+    assert "Che set." in text
+    assert "Il singolo dei Queen" in text
+    assert facts == {"queen-fact"}
 
 
-class TestFormatContext:
-    """Tests for the block that reaches the prompt."""
+def test_current_and_later_sets_are_excluded(store):
+    _played(store, "Abba", "SOS", minutes_ago=10)
+    current = _played(store, "Blur", "Song 2", minutes_ago=5)
+    _played(store, "Radiohead", "Karma Police")
 
-    def test_empty_memory_yields_no_block(self, store):
-        assert store.format_context() == ""
-
-    def test_played_songs_and_spoken_text_are_listed(self, store):
-        entry = store.remember([{"artist": "Radiohead", "title": "Karma Police"}])
-        store.attach_commentary(entry, "Storia del video girato in una notte.")
-        _aged(store, entry, 12)
-
-        block = store.format_context()
-
-        assert "Radiohead - Karma Police" in block
-        assert "12 minuti fa" in block
-        assert "Storia del video girato in una notte." in block
-
-    def test_tagging_noise_is_stripped(self, store):
-        store.remember([{"artist": "Queen", "title": "Bohemian Rhapsody (Remastered 2011)"}])
-
-        assert "Remastered" not in store.format_context()
-
-    def test_a_single_minute_is_not_plural(self, store):
-        store.remember([{"artist": "Blur", "title": "Song 2"}])
-
-        assert "un minuto fa" in store.format_context()
-
-    def test_labels_follow_the_language(self, store, clean_config):
-        clean_config["language"] = "en"
-        _aged(store, store.remember([{"artist": "Blur", "title": "Song 2"}]), 12)
-
-        assert "12 minutes ago" in store.format_context()
-
-    def test_disabled_memory_yields_no_block(self, store, clean_config):
-        clean_config["memory"] = {"enabled": False}
-        store.remember([{"artist": "Blur", "title": "Song 2"}])
-
-        assert store.format_context() == ""
+    text = store.context(exclude=dict(current)).text
+    assert "Abba - SOS" in text
+    assert "Blur" not in text
+    assert "Radiohead" not in text
 
 
-class TestSwitch:
-    """Tests for the on/off switch behind --memory / --no-memory."""
-
-    def test_enabled_by_default(self, clean_config):
-        assert is_enabled() is True
-
-    def test_switch_survives_a_missing_memory_section(self, clean_config):
-        set_enabled(False)
-        assert is_enabled() is False
-
-    def test_switch_keeps_the_rest_of_the_section(self, clean_config):
-        clean_config["memory"] = {"window_minutes": 90}
-        set_enabled(False)
-
-        assert clean_config["memory"] == {"window_minutes": 90, "enabled": False}
-
-    def test_disabled_memory_records_nothing(self, store, clean_config):
-        set_enabled(False)
-        store.remember([{"artist": "Blur", "title": "Song 2"}])
-
-        assert store.recent() == []
-
-    def test_disabled_memory_writes_no_file(self, tmp_path, clean_config):
-        set_enabled(False)
-        path = tmp_path / "history.json"
-        SessionHistory(path=path).remember([{"artist": "Blur", "title": "Song 2"}])
-
-        assert not path.exists()
+def test_only_recent_sessions_supply_track_callbacks(store, clean_config):
+    config["memory"] = {"max_sessions": 2}
+    for title in ("One", "Two", "Three"):
+        _played(store, "Band", title)
+    tracks = [line for line in store.context().text.splitlines() if line.startswith("- ")]
+    assert tracks == ["- Band - Two (un minuto fa)", "- Band - Three (un minuto fa)"]
 
 
-class TestPersistence:
-    """A restart mid-evening must not cost the speaker its memory."""
+def test_track_window_is_configurable(store, clean_config):
+    _played(store, "Abba", "SOS", minutes_ago=45)
+    _played(store, "Blur", "Song 2")
+    assert "Blur - Song 2" in store.context().text
+    assert "Abba - SOS" not in store.context().text
 
-    def test_window_survives_a_new_instance(self, tmp_path, clean_config):
-        path = tmp_path / "history.json"
-        first = SessionHistory(path=path)
-        entry = first.remember([{"artist": "Blur", "title": "Song 2"}])
-        first.attach_commentary(entry, "Che set.")
+    config["memory"] = {"window_minutes": 90}
+    assert "Abba - SOS" in store.context().text
 
-        reopened = SessionHistory(path=path)
 
-        assert reopened.recent()[0]["commentary"] == "Che set."
+def test_broadcast_window_uses_playback_time_with_independent_track_window(store, clean_config):
+    config["memory"] = {"window_minutes": 120, "evening_minutes": 20}
+    entry = _played(store, "Blur", "Song 2", minutes_ago=90)
+    store.mark_aired(entry["id"], "Che set.", "Il singolo dei Blur", ["blur-fact"])
 
-    def test_persist_can_be_turned_off(self, tmp_path, clean_config):
-        clean_config["memory"] = {"persist": False}
-        path = tmp_path / "history.json"
-        SessionHistory(path=path).remember([{"artist": "Blur", "title": "Song 2"}])
+    context = store.context()
+    assert "Blur - Song 2" in context.text
+    assert "Il singolo dei Blur" in context.text
+    assert context.aired_fact_ids == {"blur-fact"}
 
-        assert not path.exists()
+    later = store.context(now=datetime.now() + timedelta(minutes=25))
+    assert "Blur - Song 2" in later.text
+    assert "Il singolo dei Blur" not in later.text
+    assert not later.aired_fact_ids
 
-    def test_a_corrupt_file_is_survivable(self, tmp_path, clean_config):
-        path = tmp_path / "history.json"
-        path.write_text("{ not json", encoding="utf-8")
 
-        store = SessionHistory(path=path)
-        store.remember([{"artist": "Blur", "title": "Song 2"}])
+def test_evening_topics_outlive_recent_tracks_and_only_one_script_is_reused(store):
+    earlier = _played(store, "Abba", "SOS", minutes_ago=70)
+    store.mark_aired(earlier["id"], "Copione precedente.", "La registrazione di SOS", ["sos"])
+    later = _played(store, "Blur", "Song 2")
+    store.mark_aired(later["id"], "Copione più recente.", "Dalla ballata al rock", [])
 
-        assert len(store.recent()) == 1
+    text, facts = store.context()
+    assert "Abba - SOS" not in text
+    assert "La registrazione di SOS" in text
+    assert "Copione precedente" not in text
+    assert "Copione più recente" in text
+    assert facts == {"sos"}
 
-    def test_entries_without_a_timestamp_are_ignored(self, tmp_path, clean_config):
-        path = tmp_path / "history.json"
-        path.write_text(json.dumps([{"songs": []}]), encoding="utf-8")
 
-        assert SessionHistory(path=path).recent() == []
+def test_late_playback_does_not_restore_cleared_history(store):
+    entry = _played(store, "Blur", "Song 2")
+    store.clear()
+    store.mark_aired(entry["id"], "Copione ormai cancellato.", "Titolo", ["fact"])
+    assert store.context() == CommentaryContext()
+
+
+@pytest.mark.parametrize("language,expected", [("it", "12 minuti fa"), ("en", "12 minutes ago")])
+def test_labels_follow_the_language(store, clean_config, language, expected):
+    clean_config["language"] = language
+    _played(store, "Blur", "Song 2", minutes_ago=12)
+    assert expected in store.context().text
+
+
+def test_tagging_noise_is_stripped(store):
+    _played(store, "Queen", "Bohemian Rhapsody (Remastered 2011)")
+    assert "Queen - Bohemian Rhapsody (un minuto fa)" in store.context().text
+
+
+def test_empty_memory_yields_no_context(store):
+    assert store.context() == CommentaryContext()
+
+
+def test_memory_switch_keeps_the_other_settings(clean_config):
+    assert is_enabled()
+    set_enabled(False)
+    assert not is_enabled()
+    config["memory"]["window_minutes"] = 90
+    set_enabled(True)
+    assert config["memory"] == {"window_minutes": 90, "enabled": True}
+
+
+def test_disabled_memory_records_nothing_on_disk_or_in_context(store, tmp_path):
+    set_enabled(False)
+    assert not _played(store, "Blur", "Song 2")
+    assert store.context() == CommentaryContext()
+    assert not (tmp_path / "history.json").exists()
+
+
+def test_history_survives_restart(store, tmp_path):
+    entry = _played(store, "Blur", "Song 2")
+    store.mark_aired(entry["id"], "Che set.", "Titolo", ["fact"])
+
+    reopened = SessionHistory(path=tmp_path / "history.json")
+    assert reopened.context() == store.context()
+
+
+def test_memory_can_stay_in_process_only(store, tmp_path, clean_config):
+    config["memory"] = {"persist": False}
+    _played(store, "Blur", "Song 2")
+    assert "Blur - Song 2" in store.context().text
+    assert not (tmp_path / "history.json").exists()
+
+
+@pytest.mark.parametrize("options", [{"enabled": False}, {"persist": False}])
+def test_explicit_clear_removes_previous_history_even_without_persistence(store, tmp_path, options):
+    path = tmp_path / "history.json"
+    _played(store, "Blur", "Song 2")
+    assert path.exists()
+    config["memory"] = options
+
+    reopened = SessionHistory(path=path)
+    reopened.clear()
+
+    assert not path.exists()
+    assert reopened.context() == CommentaryContext()
+
+
+def test_old_history_supplies_tracks_without_counting_generated_scripts(tmp_path, clean_config):
+    path = tmp_path / "history.json"
+    path.write_text(json.dumps([{
+        "at": datetime.now().isoformat(),
+        "songs": [{"artist": "Blur", "title": "Song 2"}],
+        "commentary": "This was generated before playback was tracked.",
+    }]), encoding="utf-8")
+
+    text, facts = SessionHistory(path=path).context()
+    assert "Blur - Song 2" in text
+    assert "This was generated" not in text
+    assert not facts
+
+
+@pytest.mark.parametrize("legacy_data", ["{ not json", '[{"songs": []}]'])
+def test_invalid_history_does_not_break_new_sets(tmp_path, clean_config, legacy_data):
+    path = tmp_path / "history.json"
+    path.write_text(legacy_data, encoding="utf-8")
+    store = SessionHistory(path=path)
+    assert store.context() == CommentaryContext()
+
+    _played(store, "Blur", "Song 2")
+
+    assert "Blur - Song 2" in store.context().text

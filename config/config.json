@@ -21,9 +21,8 @@
         }
     },
     "google": {
-        "llm_model": "gemini-3.5-flash-lite",
-        "thinking_level": "minimal",
-        "search_grounding": false,
+        "llm_model": "gemini-3.8-flash",
+        "thinking_level": "low",
         "tts_key_path": "songs-teller-23f5e6774738.json",
         "voices": {
             "it": {
@@ -41,9 +40,11 @@
             "volume_gain_db": 0.0
         }
     },
+    "musicbrainz": true,
     "memory": {
         "enabled": true,
         "window_minutes": 30,
+        "evening_minutes": 360,
         "max_sessions": 4,
         "persist": true
     },

@@ -56,7 +56,7 @@ class TestSpeakText:
     @patch("songs_teller.tts.synthesize_audio_google")
     @patch("songs_teller.tts.config")
     def test_speak_text_google_mode_buffered(
-        self, mock_config, mock_synthesize
+        self, mock_config, mock_synthesize, tmp_path, monkeypatch
     ):
         """Test speak_text in Google mode with buffering."""
         mock_config.get.side_effect = lambda key, default=False: {
@@ -72,8 +72,17 @@ class TestSpeakText:
         }[key]
 
         mock_synthesize.return_value = True
+        monkeypatch.setattr(tts, "get_project_root", lambda: tmp_path)
+        monkeypatch.setattr(tts, "_buffer_receipts", {})
 
-        tts.speak_text("Test text")
+        receipt = {"entry_id": "test", "commentary": "Test text", "topic": "", "fact_ids": []}
+        assert not tts.speak_text("Test text", receipt)
+        # A restarted process can recover the receipt with the exact buffered audio.
+        tts._buffer_receipts.clear()
+        filename, recovered = tts.take_buffered_audio()
+        assert os.path.isfile(filename)
+        assert recovered == receipt
+        assert tts.take_buffered_audio() is None
 
         mock_synthesize.assert_called_once()
         # play_and_delete should not be called in buffered mode

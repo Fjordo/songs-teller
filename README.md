@@ -1,23 +1,23 @@
 # Songs Teller
 
-**Songs Teller** is an intelligent audio session tracker for DJs. It receives real-time song information via REST API, accumulates a session, and when the session is reset it uses an LLM (Google Gemini or local Ollama) to generate DJ-style commentary about the played music, then synthesises it to audio via Google Cloud TTS or a local Chatterbox-compatible service.
+**Songs Teller** receives tracks over a REST API. When the current set closes, Google Gemini or local Ollama writes a radio script, which Google Cloud TTS or a local Chatterbox-compatible service reads aloud.
 
 ## Features
 
 - **Real-time song tracking** — add songs to a session via a simple REST API
 - **Session management** — tracks start time, duration, and song history; detects duplicates
-- **AI commentary** — generates radio DJ-style narration using Google Gemini or local Ollama
+- **AI commentary** — Google Gemini or local Ollama writes for Nico Riva, a curious late-night radio host with a dry sense of humour
 - **Text-to-Speech** — synthesises audio via Google Cloud TTS or a Chatterbox-compatible service
 - **Italian or English** — one `language` setting picks the prompt, the voice and the text rules
 - **Narration length** — `short` (~15 s), `medium` (~30 s), `long` (~45 s) or `extended` (~100 s, 275 words), which also bounds generation time
-- **Session memory** — the speaker remembers the last half hour of sets, calls back to them and does not tell the same anecdote twice
-- **Grounded facts** — Gemini checks dates, anniversaries and news with Google Search before putting them on air
+- **Session memory** — recent tracks and the evening's broadcast topics give the next script continuity
+- **Sourced facts** — MusicBrainz metadata and editorial notes provide material for the commentary
 - **Speech-ready text** — markdown, emoji and abbreviations are stripped or expanded before synthesis
 - **Pronunciation lexicon** — teach the voice how to say "Radiohead" instead of reading it letter by letter
-- **Async processing** — session resets return immediately; LLM + TTS run in the background
+- **Async processing** — closing a set returns immediately while script generation and audio run in the background
 - **Audio buffering** — pre-generates commentary for the next session while the current one is playing
 - **Optional authentication** — protect the API with a static key via `API_KEY` env variable
-- **Customisable prompt** — edit `config/prompt.it.txt` to change the AI persona and style
+- **Customisable prompt** — edit `config/prompt.it.txt` (Italian) or `config/prompt.txt` (English) to change the host's persona and style
 
 ## Architecture
 
@@ -41,10 +41,12 @@ songs-teller/
 │   ├── config.json              # main configuration (mode, language, models, voices…)
 │   ├── prompt.it.txt            # LLM instruction template — Italian
 │   ├── prompt.txt               # LLM instruction template — English
+│   ├── music_notes.json         # sourced editorial notes by track and version
 │   ├── pronunciations.json      # pronunciation lexicon for artist names
 │   └── .env.example             # environment variables template
 ├── data/
 │   ├── history.json             # rolling memory of the night (gitignored)
+│   ├── musicbrainz.sqlite3      # metadata lookup cache (gitignored)
 │   └── sessions/                # saved session JSON files (gitignored)
 ├── docs/
 │   ├── API_USAGE.md
@@ -61,7 +63,8 @@ songs-teller/
 │       ├── config.py            # configuration loader
 │       ├── language.py          # language profiles → prompt file, voice, locale
 │       ├── narration.py         # prompt building and length budgets
-│       ├── history.py           # rolling memory of the recent sets
+│       ├── history.py           # played tracks and confirmed broadcasts
+│       ├── music_facts.py       # MusicBrainz lookups and editorial notes
 │       ├── text_prep.py         # track cleanup, TTS sanitization, pronunciations
 │       ├── llm.py               # LLM provider dispatch (Google / Ollama)
 │       ├── tts.py               # TTS integration (Google / Chatterbox)
@@ -133,10 +136,10 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 {
     "mode": "google",
     "language": "it",
-    "narration_length": "extended",
+    "narration_length": "medium",
     "google": {
-        "llm_model": "gemini-3.5-flash-lite",
-        "search_grounding": true,
+        "llm_model": "gemini-3.8-flash",
+        "thinking_level": "low",
         "tts_key_path": "your-service-account.json",
         "voices": {
             "it": { "tts_voice": "it-IT-Chirp3-HD-Charon", "tts_language_code": "it-IT" },
@@ -153,9 +156,11 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
         "llm_model": "llama3.1",
         "tts_api_url": "http://localhost:4123/v1/audio/speech"
     },
+    "musicbrainz": true,
     "memory": {
         "enabled": true,
         "window_minutes": 30,
+        "evening_minutes": 360,
         "max_sessions": 4,
         "persist": true
     },
@@ -171,27 +176,37 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 | --- | ----------- |
 | `language` | `it` or `en`. Picks the prompt file, the Google voice and the abbreviation rules. |
 | `narration_length` | `short` (~15 s, 40 words), `medium` (~30 s, 85 words), `long` (~45 s, 125 words) or `extended` (~100 s, 275 words). Also caps the model's output tokens, so a shorter setting means a shorter wait between sets. The word budgets assume the configured `speaking_rate`; raising it means more words in the same gap, not a shorter one. |
-| `google.llm_model` | The Gemini model. `gemini-3.5-flash-lite` (default) gets 500 requests a day on the free tier against the 20 of `gemini-3.5-flash`, and an evening runs through 20 well before the last set. |
-| `google.search_grounding` | `true` (default) lets the model check its facts with Google Search. See the note below. |
-| `memory.enabled` | `true` (default) gives the speaker the earlier sets of the night. `--no-memory` overrides it at startup. |
-| `memory.window_minutes` | How far back the speaker remembers (default `30`). Older sets drop out. |
-| `memory.max_sessions` | How many of those sets reach the prompt (default `4`). |
+| `google.llm_model` | Gemini model. The default is `gemini-3.8-flash`. |
+| `musicbrainz` | Adds metadata about the tracks in the current set. Enabled in the bundled configuration. |
+| `wikipedia` | Retrieves musical and historical context. Defaults to the value of `musicbrainz` when omitted. |
+| `memory.enabled` | Brings earlier tracks and completed broadcasts into the current set's context. Defaults to `true`. `--no-memory` overrides it at startup. |
+| `memory.window_minutes` | Range for recent track callbacks (default `30`). |
+| `memory.evening_minutes` | Range for the evening's artists and broadcasts (default `360`). Broadcasts are dated at playback. |
+| `memory.max_sessions` | Maximum recent sets used for track callbacks (default `4`). |
 | `memory.persist` | `true` (default) mirrors the window to `data/history.json`, so a restart mid-evening does not wipe it. |
-| `google.thinking_level` | `minimal` (default), `low`, `medium` or `high`. See the note below. |
+| `google.thinking_level` | Reasoning effort. Defaults to `low` for Gemini 3.8 Flash and `minimal` for the older Flash-Lite model. |
 | `google.voices.<lang>` | The voice and locale used for that language. Omit it to take the built-in default from `language.py`. |
 | `google.tts_options` | Passed to Google TTS. `speaking_rate` (0.25–2.0) and `volume_gain_db` are the useful knobs; `pitch` is dropped for Chirp 3 HD voices, which do not support it. Gain is in decibels, not percent, and it is superseded by `normalize_peak_dbfs`: normalizing lands on a fixed peak whatever level Google returned, so with both set only the second one is audible. |
 | `normalize_peak_dbfs` | Scales the synthesized samples so the loudest one sits this many dB below full scale (`-1.0` is a good default). Omit the key to leave the audio at whatever level the voice produced. This is the only way to make the speaker **louder**: pygame plays a file at the level it was recorded at and its `set_volume` tops out at 1.0, the original signal. Reads PCM, so it applies to WAV output only. |
 | `prompt_file` | Optional. Overrides the language's prompt, for a custom persona. |
 
-> **Reasoning models and `thinking_level`.** Some models reason before answering, and a narration-sized token budget is small enough that they can spend all of it thinking and return nothing at all — an empty commentary and a silent session. `gemma-4-31b-it` does exactly this: 497 reasoning tokens, `finish_reason: MAX_TOKENS`, no answer. `thinking_level: "minimal"` keeps the model on the answer, which is also what you want for latency, since the wait between sets is the part a DJ actually feels. Note that `gemma-4-31b-it` rejects the older `thinking_budget` parameter outright (`400 INVALID_ARGUMENT`); `thinking_level` is the one it accepts. Models that support neither are retried automatically without the setting.
+Gemini 3.8 Flash uses `thinking_level: "low"` and has extra room in its token budget for reasoning. The spoken word budget stays the same. Generation uses one model call per set under normal operation. [Active project limits in Google AI Studio](https://aistudio.google.com/rate-limit)
 
-> **Grounding and invented facts.** Asking for "actual news about the tracks" from a model's training data is asking for plausible inventions: a tour that was never announced, an anniversary off by a year. With `search_grounding` the Gemini 3.x models check names, dates and news against Google Search before writing, which is what makes the anniversaries and live dates in the commentary worth putting on air. It needs a project with billing enabled: on the free tier every grounded call comes back `429 RESOURCE_EXHAUSTED` no matter what the model's own quota says, because the tool is metered apart from the model and the per-model rows of the AI Studio dashboard account for none of it. Rather than failing, the call is retried ungrounded and grounding is then dropped for the rest of the session — the Google SDK spends some thirty seconds retrying the 429 by itself before the fallback gets control, and paying that once a night rather than once a set is the whole point of remembering. Restart to ask for grounding again, which is also how a newly enabled billing account is picked up. Open models served through the same API — `gemma-4-31b-it` — do not support the tool at all and take the same ungrounded path.
+### Musical facts
+
+Songs Teller gathers sources when a track arrives and passes them to the model with the set. It prefers editorial notes from `config/music_notes.json`, followed by English Wikipedia passages about the work or artist. Wikipedia matches require a compatible title and an artist credit for a work, or an unambiguous musical artist page for biographical context. Sources stay in the prompt while the model writes the script in the configured language.
+
+Both lookups run in the background and cache results in `data/musicbrainz.sqlite3`. If the set closes before its first Wikipedia result is ready, the commentary worker gives a pending lookup up to 0.8 seconds. MusicBrainz provides recording catalog metadata at up to one request per second. With the bundled prompts, the app skips commentary when the catalog year is the only result or no new sources are available. An available editorial note can go to speech directly if the model returns an unusable script. [MusicBrainz API usage](https://musicbrainz.org/doc/MusicBrainz_API/FAQ) is free for non-commercial use.
+
+Add verified anecdotes to `config/music_notes.json` with a stable `id`, the track's `artist` and `title`, the `it` and `en` texts and a `source` URL. Match the title as received, including version tags, and reuse the same fact ID if it applies to multiple versions. The prompt uses up to two facts, prioritizing those notes. Custom templates can opt in via `{music_facts}`. The bundled templates return the script, topic and identifiers for the facts used. The speech engine receives just the script.
+
+The bundled editorial notes cover every track in the [example set](docs/examples/sample_songs_list.json), along with other rock, pop and Italian songs.
 
 ### Session memory
 
-The speaker is no longer stateless. Each closed session is recorded — its songs and the commentary that was actually spoken — into a rolling window of the last `window_minutes`, and the next prompt carries it as context. That buys three things: it can call back to an earlier track ("dopo il pezzo dei Radiohead di poco fa..."), it can notice the set changing direction, and it is told in as many words not to repeat an anecdote it has already told tonight.
+Each closed set adds its track list to the speaker's history. A script adds its topic and used facts only after playback finishes, including when audio is buffered for the next break. By default the prompt receives track callbacks from the last 30 minutes and artists, topics and the latest completed broadcast from the last six hours. Facts used during that broadcast window are excluded from the next set's notes.
 
-The window lives in memory and is mirrored to `data/history.json`, so restarting the server mid-evening does not cost the speaker the last half hour. Nothing older than the window is kept, so last night's sets never resurface.
+With `memory.persist` enabled, the history survives restarts in `data/history.json`. Upgrading from an earlier version preserves compatible track lists. Only entries with playback confirmation count as broadcasts.
 
 To comment every set on its own, turn the memory off — either in `config.json` (`memory.enabled`) or, for one night only, on the command line:
 
@@ -200,7 +215,7 @@ songs-teller --no-memory   # every set stands alone
 songs-teller --memory      # the default, stated explicitly
 ```
 
-The startup banner shows which one is in force.
+The startup banner shows the two active windows and whether history is written to disk. To clear stored history, use the [history endpoint](docs/API_USAGE.md#delete-apihistory).
 
 #### 3. Google Cloud credentials (Google mode only)
 
@@ -299,22 +314,14 @@ pytest --cov=songs_teller --cov-report=html
 pytest -m benchmark -s
 ```
 
-`-s` shows the comparison table and each model's narration. What the test asserts is the contract every candidate must meet: it answers, it respects the word budget, and its text survives the speech pipeline with no markdown or emoji left in it. Which model reads *best* is a judgement call left to you. Override the candidate list with a comma-separated variable:
+The benchmark compares the configured model and the candidates on a pop set without notes, a sourced studio story and a later set with a recurring artist. It checks length and TTS preparation and prints latency, script, topic and fact IDs for editorial review. Use a project with an active Free Tier to keep the run within its quota.
 
-```bash
-SONGS_TELLER_BENCH_MODELS=gemini-3.5-flash,gemma-4-31b-it pytest -m benchmark -s
+In PowerShell, override the candidate list as follows.
+
+```powershell
+$env:SONGS_TELLER_BENCH_MODELS = "gemini-3.8-flash,gemini-3.5-flash-lite"
+pytest -m benchmark -s
 ```
-
-Measured over several runs on the same two songs and a `medium` budget:
-
-| Model | Latency | Words | Notes |
-| --- | --- | --- | --- |
-| `gemini-3.1-flash-lite` | 2.1–3.3 s | 80–82 | has dropped apostrophes in Italian ("c era", "un icona") |
-| `gemini-3.5-flash` | 2.7–3.2 s | 77–80 | real anecdotes, correct Italian — the current default |
-| `gemini-3.5-flash-lite` | 2.5–2.8 s | 83–85 | content quality varies run to run |
-| `gemma-4-31b-it` | 15–43 s | 74–77 | reasoning model, generic, no search grounding — the call degrades to ungrounded |
-
-Latency is worth sampling more than once: the Flash models land within a few tenths of a second of each other every time, while `gemma-4-31b-it` has ranged from 15 s to 43 s across runs and returned a `500` on three separate occasions. Content quality varies between runs too, so read the narrations, not just the table.
 
 ## Documentation
 

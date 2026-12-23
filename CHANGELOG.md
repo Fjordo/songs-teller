@@ -6,15 +6,53 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 Releases before 1.6.0 predate this file; see the git history for those.
 
-## [1.7.0] - 2026-09-08
+## [Unreleased]
 
-Storytelling: the speaker remembers the night, checks its facts against Google
-Search and is given room for a monologue instead of a recap.
+## [2.1.0] - 2026-12-23
+
+Radio commentary now starts from sourced details about the music, its makers,
+and the stories behind the recordings.
 
 ### Added
 
-- Session memory (`history.py`): each closed session — its songs and the
-  commentary that was actually spoken — is kept in a rolling window of the last
+- MusicBrainz prefetch and a local metadata cache for tracks, plus sourced
+  editorial notes under `config/music_notes.json`.
+- Wikipedia context about matching tracks and artists, fetched in the background
+  while the music plays and cached locally. Editorial notes take precedence.
+
+### Changed
+
+- Gemini 3.8 Flash is the default Google model.
+- Italian and English prompts develop one sourced story per intervention. With
+  the bundled prompts, sets with only a catalog date or no unused context close
+  without commentary. An editorial note can go to speech directly when the
+  model returns an unusable script.
+- The speaker's history supplies recent tracks, the latest completed broadcast,
+  and topics and used facts from the broadcast window. Set closure records the
+  playlist and completed playback records the script, including buffered audio.
+- Older history files still supply recent tracks. Scripts from those files
+  count as broadcasts only if a playback receipt had been recorded.
+
+### Removed
+
+- Removed Google Search grounding from the model. The app supplies the sources
+  used to write the script.
+- Removed the internal paths that could store commentary at set closure or add
+  it without the playback receipt.
+
+### Fixed
+
+- An explicit history reset removes persisted history regardless of the
+  current memory and persistence settings.
+
+## [1.7.0] - 2026-09-08
+
+The speaker remembers the night and has room for a monologue.
+
+### Added
+
+- Session memory (`history.py`): each closed session, with its songs and the
+  generated commentary, is kept in a rolling window of the last
   `memory.window_minutes` (default 30) and handed to the next prompt as
   `{recent_context}`. The speaker can call back to an earlier track and is told
   not to repeat an anecdote it has already used tonight.
@@ -24,11 +62,6 @@ Search and is given room for a monologue instead of a recap.
 - `--memory` / `--no-memory` on the `songs-teller` command line, overriding
   `memory.enabled` for a night without editing the configuration. The startup
   banner reports which one is in force.
-- `google.search_grounding` (default `true`): Gemini 3.x models check dates,
-  anniversaries and news against Google Search before writing them. Free on the
-  AI Studio tier, and the answer to "actual news about the tracks" without
-  inventing any. Models that do not support the tool — `gemma-4-31b-it` — are
-  retried ungrounded rather than failing.
 - `narration_length: "extended"` (~100 s, 250 words) for a monologue with a
   real arc. It is the new default in the shipped configuration.
 
@@ -36,9 +69,7 @@ Search and is given room for a monologue instead of a recap.
 
 - Both prompts ask for a story rather than a recap: an opening hook, stories
   and recent news in the middle, a closing line that ties the set together —
-  and two or three tracks covered properly instead of every one in passing.
-  The "stick to the facts, invent nothing" constraint is now backed by the
-  search tool rather than by instruction alone.
+  with two or three tracks given room for detail.
 
 ## [1.6.0] - 2026-09-08
 
