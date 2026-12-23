@@ -1,5 +1,37 @@
 [
     {
+        "id": "brahms-op38-menuetto-adagio",
+        "artist": "Johannes Brahms",
+        "title": "Cello Sonata No. 1 in E Minor, Op. 38: II. Allegretto quasi menuetto",
+        "it": "Brahms aveva scritto due movimenti centrali per la sonata, questo minuetto e un Adagio che poi scartò. Il trio del minuetto, la sua sezione centrale, riprende la stessa idea musicale del minuetto.",
+        "en": "Brahms wrote two middle movements for the sonata, this minuet and an Adagio that he eventually dropped. The minuet's central trio section grows out of the same musical idea as the minuet itself.",
+        "source": "https://musicintheround.co.uk/programmes/brahms-johannes-sonata-in-e-minor-op-38/"
+    },
+    {
+        "id": "led-zeppelin-good-times-bad-times-bonham-kick",
+        "artist": "Led Zeppelin",
+        "title": "Good Times Bad Times - 1993 Remaster",
+        "it": "Good Times Bad Times apre il primo album dei Led Zeppelin. Raccontando quella scelta, Jimmy Page citò la batteria di John Bonham e la sua capacità di fare raffiche sulla grancassa con un piede solo e un solo pedale.",
+        "en": "Good Times Bad Times opens Led Zeppelin's debut album. Explaining that choice, Jimmy Page pointed to John Bonham's drumming and his ability to play rapid rolls on the bass drum with one foot and one pedal.",
+        "source": "https://forums.ledzeppelin.com/topic/27683-jimmy-page-interview-rolling-stone/"
+    },
+    {
+        "id": "bullet-for-my-valentine-tears-dont-fall-fan-sequel",
+        "artist": "Bullet For My Valentine",
+        "title": "Tears Don't Fall",
+        "it": "Il batterista Michael Thomas ha raccontato che durante le sessioni di Temper Temper la band chiese ai fan sui social di quale brano avrebbero voluto una seconda parte. I Bullet For My Valentine scelsero Tears Don't Fall e il seguito finì sul disco.",
+        "en": "Drummer Michael Thomas recalled that during the Temper Temper sessions the band asked fans on social media which of their songs should get a sequel. Bullet For My Valentine chose Tears Don't Fall and put its sequel on the album.",
+        "source": "https://www.rocksins.com/2013/02/15/interview-with-moose-of-bullet-for-my-valentine/"
+    },
+    {
+        "id": "kreisler-liebesleid-lanner",
+        "artist": "Itzhak Perlman",
+        "title": "Liebesleid",
+        "it": "Itzhak Perlman interpreta un brano scritto da Fritz Kreisler. Liebesleid fa parte delle tre Vecchie danze viennesi che all'epoca della pubblicazione vennero attribuite erroneamente al compositore viennese Joseph Lanner.",
+        "en": "Itzhak Perlman performs a piece written by Fritz Kreisler. Liebesleid is one of the three Old Viennese Dances that were wrongly credited to Viennese composer Joseph Lanner when they were published.",
+        "source": "https://data.jmcanada.ca/images/concerts/media/filename/2014/09/19/145830_jmus_desj14-15_prog_fritz-kreisler_fff_low_nc.pdf#page=8"
+    },
+    {
         "id": "bach-bwv-1042-allegro-opening-chords",
         "artist": "Johann Sebastian Bach",
         "title": "Violin Concerto No. 2 in E Major, BWV 1042: I. Allegro",

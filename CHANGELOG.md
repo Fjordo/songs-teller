@@ -8,14 +8,25 @@ Releases before 1.6.0 predate this file; see the git history for those.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-23
+
+Radio commentary now starts from sourced details about the music, its makers,
+and the stories behind the recordings.
+
 ### Added
 
 - MusicBrainz prefetch and a local metadata cache for tracks, plus sourced
   editorial notes under `config/music_notes.json`.
+- Wikipedia context about matching tracks and artists, fetched in the background
+  while the music plays and cached locally. Editorial notes take precedence.
 
 ### Changed
 
 - Gemini 3.8 Flash is the default Google model.
+- Italian and English prompts develop one sourced story per intervention. With
+  the bundled prompts, sets with only a catalog date or no unused context close
+  without commentary. An editorial note can go to speech directly when the
+  model returns an unusable script.
 - The speaker's history supplies recent tracks, the latest completed broadcast,
   and topics and used facts from the broadcast window. Set closure records the
   playlist and completed playback records the script, including buffered audio.
@@ -24,6 +35,8 @@ Releases before 1.6.0 predate this file; see the git history for those.
 
 ### Removed
 
+- Removed Google Search grounding from the model. The app supplies the sources
+  used to write the script.
 - Removed the internal paths that could store commentary at set closure or add
   it without the playback receipt.
 

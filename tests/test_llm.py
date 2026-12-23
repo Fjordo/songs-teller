@@ -46,7 +46,7 @@ class TestProcessWithLLM:
         mock_file.read.return_value = "Analyze these songs:\n{songs_list}"
         mock_open.return_value.__enter__.return_value = mock_file
 
-        mock_llm_google.return_value = "Test commentary"
+        mock_llm_google.return_value = '{"script":"Test commentary", "used_fact_ids":["F1"]}'
 
         llm.process_with_llm(sample_songs)
 
@@ -79,7 +79,7 @@ class TestProcessWithLLM:
         mock_file.read.return_value = "Analyze these songs:\n{songs_list}"
         mock_open.return_value.__enter__.return_value = mock_file
 
-        mock_llm_local.return_value = "Test commentary"
+        mock_llm_local.return_value = '{"script":"Test commentary", "used_fact_ids":["F1"]}'
 
         llm.process_with_llm(sample_songs)
 
@@ -439,7 +439,7 @@ class TestSessionMemory:
     def test_songs_and_commentary_are_remembered(
         self, mock_llm_google, mock_speak, store, sample_songs
     ):
-        mock_llm_google.return_value = "Che set."
+        mock_llm_google.return_value = '{"script":"Che set.", "used_fact_ids":["F1"]}'
         mock_speak.return_value = True
 
         llm.process_with_llm(sample_songs)
@@ -494,7 +494,9 @@ class TestSessionMemory:
     def test_previous_set_reaches_the_prompt(
         self, mock_llm_google, mock_speak, store, sample_songs
     ):
-        mock_llm_google.return_value = "Karma Police, girata in una notte."
+        mock_llm_google.return_value = (
+            '{"script":"Karma Police, girata in una notte.", "used_fact_ids":["F1"]}'
+        )
         mock_speak.return_value = True
         llm.process_with_llm([{"artist": "Radiohead", "title": "Karma Police"}])
 
@@ -516,3 +518,23 @@ class TestSessionMemory:
 
         prompt = mock_llm_google.call_args[0][1]
         assert "minuti fa" not in prompt
+
+    @patch("songs_teller.llm.speak_text")
+    @patch("songs_teller.llm._call_llm")
+    def test_set_without_musical_context_skips_generation(self, mock_llm, mock_speak, store):
+        song = {"artist": "Uncatalogued artist", "title": "Uncatalogued track"}
+
+        llm.process_with_llm([song])
+
+        mock_llm.assert_not_called()
+        mock_speak.assert_not_called()
+        assert song["title"] in store.context().text
+
+    @patch("songs_teller.llm.speak_text", return_value=True)
+    @patch("songs_teller.llm._call_llm", return_value='{"script":"Che set.", "used_fact_ids":[]}')
+    def test_script_without_a_source_uses_the_editorial_note(self, mock_llm, mock_speak, store):
+        del mock_llm
+        llm.process_with_llm([{"artist": "RPWL", "title": "World Through My Eyes - Revisited"}])
+
+        assert "Nuova Delhi" in mock_speak.call_args.args[0]
+        assert store.context().aired_fact_ids == {"rpwl-world-through-my-eyes-new-delhi"}

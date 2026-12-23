@@ -4,6 +4,7 @@ LLM integration — Google Gemini and local Ollama.
 
 import logging
 import os
+import re
 import sys
 from typing import Dict, FrozenSet, List, Optional
 
@@ -12,6 +13,7 @@ from langchain_google_genai import ChatGoogleGenerativeAI
 
 from songs_teller.config import config
 from songs_teller.history import CommentaryContext, history
+from songs_teller.language import LANGUAGE_PROFILES, get_prompt_file
 from songs_teller.music_facts import MusicFact, music_facts
 from songs_teller.narration import build_prompt, enforce_length, parse_script, resolve_narration_length
 from songs_teller.tts import speak_text
@@ -32,6 +34,7 @@ HTTP_TIMEOUT = 240  # seconds — max wait for LLM server response
 # outright — `thinking_level` is the parameter it accepts.
 DEFAULT_THINKING_LEVEL = "minimal"
 FLASH_38_REASONING_HEADROOM = 300
+SOURCE_PROMPTS = {profile["prompt_file"] for profile in LANGUAGE_PROFILES.values()}
 
 def process_with_llm(songs: List[Dict[str, str]]) -> None:
     """
@@ -56,8 +59,13 @@ def process_with_llm(songs: List[Dict[str, str]]) -> None:
         narration = resolve_narration_length()
         context = _session_context(entry)
         facts = _available_facts(songs, context.aired_fact_ids)
+        prompt_file = get_prompt_file()
+        needs_sources = prompt_file in SOURCE_PROMPTS
+        if needs_sources and not any(fact.kind != "recording_date" for fact in facts.values()):
+            logger.info("Skipping radio script: no new musical context for this set")
+            return
         final_prompt = build_prompt(
-            songs, narration, recent_context=context.text, facts=facts
+            songs, narration, prompt_file=prompt_file, recent_context=context.text, facts=facts
         )
 
         content = _call_llm(
@@ -67,8 +75,16 @@ def process_with_llm(songs: List[Dict[str, str]]) -> None:
         if not content:
             return
         script, topic, fact_ids = parse_script(content, facts)
+        if needs_sources and script and (not fact_ids or re.search(r"\w{60,}", script)):
+            note = next((fact for fact in facts.values() if fact.kind == "note"), None)
+            if note is None:
+                logger.info("Skipping unusable radio script without an editorial note")
+                return
+            logger.info("Using editorial note after an unusable radio script: %s", note.id)
+            script, topic, fact_ids = note.text, "", [note.id]
         spoken = enforce_length(script, narration)
         if not spoken:
+            logger.info("No radio script produced for this set")
             return
         # If the script was cut, its declared topics and facts may have been cut with it.
         receipt = None

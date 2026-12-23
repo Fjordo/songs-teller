@@ -152,12 +152,18 @@ def build_prompt(
 
 
 def _format_facts(facts: Dict[str, MusicFact]) -> str:
+    italian = get_language() == "it"
     if not facts:
-        if get_language() == "it":
-            return "Nessun fatto verificato per questo set."
-        return "No verified facts for this set."
+        return "Nessun fatto verificato per questo set." if italian else "No verified facts for this set."
+    labels = {
+        "note": "Nota editoriale" if italian else "Editorial note",
+        "work": "Contesto dell'opera o brano" if italian else "Work or song context",
+        "artist": "Contesto dell'artista" if italian else "Artist context",
+        "recording_date": "Dato di catalogo della registrazione" if italian else "Recording catalog entry",
+    }
     return "\n".join(
-        f"- {label} | {fact.track} | {fact.text} | {fact.source}"
+        f"- {label} | {fact.track} | {labels[fact.kind] + ': ' if fact.kind in labels else ''}"
+        f"{fact.text} | {fact.source}"
         for label, fact in facts.items()
     )
 

@@ -178,6 +178,7 @@ Choose `"mode": "google"` or `"mode": "local"` and fill in the relevant section:
 | `narration_length` | `short` (~15 s, 40 words), `medium` (~30 s, 85 words), `long` (~45 s, 125 words) or `extended` (~100 s, 275 words). Also caps the model's output tokens, so a shorter setting means a shorter wait between sets. The word budgets assume the configured `speaking_rate`; raising it means more words in the same gap, not a shorter one. |
 | `google.llm_model` | Gemini model. The default is `gemini-3.8-flash`. |
 | `musicbrainz` | Adds metadata about the tracks in the current set. Enabled in the bundled configuration. |
+| `wikipedia` | Retrieves musical and historical context. Defaults to the value of `musicbrainz` when omitted. |
 | `memory.enabled` | Brings earlier tracks and completed broadcasts into the current set's context. Defaults to `true`. `--no-memory` overrides it at startup. |
 | `memory.window_minutes` | Range for recent track callbacks (default `30`). |
 | `memory.evening_minutes` | Range for the evening's artists and broadcasts (default `360`). Broadcasts are dated at playback. |
@@ -193,9 +194,9 @@ Gemini 3.8 Flash uses `thinking_level: "low"` and has extra room in its token bu
 
 ### Musical facts
 
-The two settings work independently. You can use MusicBrainz metadata with memory disabled, or keep the speaker's memory with MusicBrainz disabled. Editorial notes from `config/music_notes.json` are available in either case. For example, MusicBrainz can supply a recording's release year, while memory tracks whether the speaker has already mentioned that fact on air.
+Songs Teller gathers sources when a track arrives and passes them to the model with the set. It prefers editorial notes from `config/music_notes.json`, followed by English Wikipedia passages about the work or artist. Wikipedia matches require a compatible title and an artist credit for a work, or an unambiguous musical artist page for biographical context. Sources stay in the prompt while the model writes the script in the configured language.
 
-With `musicbrainz: true`, receiving a new track queues its artist and title for MusicBrainz. The app allows one request per second and caches results locally in `data/musicbrainz.sqlite3`. Closing a set uses the results already on disk. A missing, ambiguous or unavailable lookup leaves the speaker free to connect the tracks using the running order. [MusicBrainz API usage](https://musicbrainz.org/doc/MusicBrainz_API/FAQ) is free for non-commercial use.
+Both lookups run in the background and cache results in `data/musicbrainz.sqlite3`. If the set closes before its first Wikipedia result is ready, the commentary worker gives a pending lookup up to 0.8 seconds. MusicBrainz provides recording catalog metadata at up to one request per second. With the bundled prompts, the app skips commentary when the catalog year is the only result or no new sources are available. An available editorial note can go to speech directly if the model returns an unusable script. [MusicBrainz API usage](https://musicbrainz.org/doc/MusicBrainz_API/FAQ) is free for non-commercial use.
 
 Add verified anecdotes to `config/music_notes.json` with a stable `id`, the track's `artist` and `title`, the `it` and `en` texts and a `source` URL. Match the title as received, including version tags, and reuse the same fact ID if it applies to multiple versions. The prompt uses up to two facts, prioritizing those notes. Custom templates can opt in via `{music_facts}`. The bundled templates return the script, topic and identifiers for the facts used. The speech engine receives just the script.
 

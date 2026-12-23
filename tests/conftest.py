@@ -133,6 +133,7 @@ def isolate_music_metadata(tmp_path, monkeypatch):
     from songs_teller.utils import get_config_path
 
     facts = MusicFacts(tmp_path / "music.sqlite3", get_config_path("music_notes.json"))
+    monkeypatch.setitem(config, "wikipedia", False)
     monkeypatch.setattr("songs_teller.routes.music_facts", facts)
     monkeypatch.setattr(facts, "prefetch", MagicMock())
     monkeypatch.setattr("songs_teller.llm.music_facts", facts)
