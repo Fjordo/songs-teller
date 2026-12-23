@@ -5,6 +5,7 @@ Tests for Flask API routes.
 import json
 import os
 from datetime import datetime
+from threading import Event
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -205,6 +206,28 @@ class TestCommentSession:
             routes._last_llm_thread.join(timeout=5.0)
         mock_llm.assert_called_once()
         assert len(mock_llm.call_args[0][0]) == len(sample_songs)
+
+    @patch("songs_teller.routes.process_with_llm")
+    @patch("songs_teller.routes.take_buffered_audio")
+    @patch("songs_teller.routes.play_and_delete", return_value=True)
+    def test_opening_flag_reaches_buffered_playback_and_llm(
+        self, mock_play, mock_take, mock_llm, client, sample_song, monkeypatch
+    ):
+        receipt = {"entry_id": "previous"}
+        mock_take.return_value = ("previous.wav", receipt)
+        aired = Event()
+        record_playback = MagicMock(side_effect=lambda receipt: aired.set())
+        monkeypatch.setattr(routes, "record_playback", record_playback)
+
+        client.post("/api/session/songs", json=sample_song)
+        response = client.post("/api/session/comment", json={"play_opening_audio": True})
+
+        assert response.status_code == 200
+        assert aired.wait(timeout=5.0)
+        routes._last_llm_thread.join(timeout=5.0)
+        mock_play.assert_called_once_with("previous.wav", play_opening_audio=True)
+        record_playback.assert_called_once_with(receipt)
+        assert mock_llm.call_args.kwargs["play_opening_audio"] is True
 
     @patch("songs_teller.routes.process_with_llm")
     def test_an_empty_set_is_not_worth_commenting(self, mock_llm, client):

@@ -172,8 +172,10 @@ An empty set answers 200 with `"songs_commented": 0` and reaches no LLM.
 
 With memory enabled, the speaker records the track list at set close. The
 script and its facts enter broadcast history after audio playback finishes.
-With `buffer_audio: true`, playback takes place during the next nonempty set's
-comment break.
+With `play_opening_audio: true`, the configured intro plays immediately before
+the commentary, only once the commentary audio is ready. With `buffer_audio: true`,
+playback takes place during the next nonempty set's comment break; that request's
+`play_opening_audio` flag controls the intro for the buffered commentary.
 
 ---
 

@@ -76,7 +76,9 @@ class TestSpeakText:
         monkeypatch.setattr(tts, "_buffer_receipts", {})
 
         receipt = {"entry_id": "test", "commentary": "Test text", "topic": "", "fact_ids": []}
-        assert not tts.speak_text("Test text", receipt)
+        with patch("songs_teller.tts.play_and_delete") as mock_play:
+            assert not tts.speak_text("Test text", receipt, play_opening_audio=True)
+        mock_play.assert_not_called()
         # A restarted process can recover the receipt with the exact buffered audio.
         tts._buffer_receipts.clear()
         filename, recovered = tts.take_buffered_audio()
@@ -85,8 +87,6 @@ class TestSpeakText:
         assert tts.take_buffered_audio() is None
 
         mock_synthesize.assert_called_once()
-        # play_and_delete should not be called in buffered mode
-        # (we can't easily check this without mocking it, but synthesize should be called)
 
     @patch("songs_teller.tts.play_and_delete")
     @patch("songs_teller.tts._synthesize_audio")
@@ -470,6 +470,46 @@ class TestPlayAndDelete:
         finally:
             if os.path.exists(temp_path):
                 os.remove(temp_path)
+
+    @pytest.mark.parametrize("opening", ["present", "missing", "unplayable"])
+    @pytest.mark.parametrize("synthesized", [True, False])
+    def test_opening_plays_only_after_successful_synthesis(
+        self, tmp_path, monkeypatch, opening, synthesized
+    ):
+        intro = tmp_path / "opening.mp3"
+        if opening != "missing":
+            intro.touch()
+        monkeypatch.setattr(tts, "get_project_root", lambda: tmp_path)
+        monkeypatch.setattr(tts, "config", {
+            "play_audio": True,
+            "opening_audio_path": intro.name,
+        })
+        events = []
+
+        def synthesize(text, filename, mode):
+            events.append("synthesis")
+            return synthesized
+
+        def play(filename):
+            assert tts._playback_lock.locked()
+            if filename == str(intro):
+                events.append("opening")
+                if opening == "unplayable":
+                    raise RuntimeError("Bad audio")
+            else:
+                events.append("commentary")
+
+        monkeypatch.setattr(tts, "_synthesize_audio", synthesize)
+        monkeypatch.setattr(tts, "_play_audio_file_locked", play)
+
+        assert tts.speak_text("Test text", play_opening_audio=True) is synthesized
+        expected = ["synthesis"]
+        if synthesized:
+            if opening != "missing":
+                expected.append("opening")
+            expected.append("commentary")
+        assert events == expected
+        assert intro.is_file() == (opening != "missing")
 
     @patch("songs_teller.tts.pygame.mixer")
     def test_mixer_initialized_only_once(self, mock_mixer):

@@ -21,8 +21,8 @@
         }
     },
     "google": {
-        "llm_model": "gemini-3.8-flash",
-        "thinking_level": "low",
+        "llm_model": "gemini-3.5-flash-lite",
+        "thinking_level": "minimal",
         "tts_key_path": "songs-teller-23f5e6774738.json",
         "voices": {
             "it": {

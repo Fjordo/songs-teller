@@ -48,11 +48,12 @@ class TestProcessWithLLM:
 
         mock_llm_google.return_value = '{"script":"Test commentary", "used_fact_ids":["F1"]}'
 
-        llm.process_with_llm(sample_songs)
+        llm.process_with_llm(sample_songs, play_opening_audio=True)
 
         mock_llm_google.assert_called_once()
         mock_speak.assert_called_once()
         assert mock_speak.call_args.args[0] == "Test commentary"
+        assert mock_speak.call_args.kwargs["play_opening_audio"] is True
 
     @patch("songs_teller.llm.speak_text")
     @patch("songs_teller.llm._llm_local")

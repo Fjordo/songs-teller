@@ -36,13 +36,16 @@ DEFAULT_THINKING_LEVEL = "minimal"
 FLASH_38_REASONING_HEADROOM = 300
 SOURCE_PROMPTS = {profile["prompt_file"] for profile in LANGUAGE_PROFILES.values()}
 
-def process_with_llm(songs: List[Dict[str, str]]) -> None:
+def process_with_llm(
+    songs: List[Dict[str, str]], *, play_opening_audio: bool = False
+) -> None:
     """
     Send the list of songs to the configured LLM for processing.
     Dispatches to Google Gemini or local Ollama based on config mode.
 
     Args:
         songs: List of song dictionaries with 'artist' and 'title' keys
+        play_opening_audio: Play the intro before immediate commentary playback.
     """
     if not songs:
         return
@@ -95,7 +98,7 @@ def process_with_llm(songs: List[Dict[str, str]]) -> None:
                 "topic": topic if spoken == script else "",
                 "fact_ids": fact_ids if spoken == script else [],
             }
-        if _display_and_speak(spoken, receipt) and receipt:
+        if _display_and_speak(spoken, receipt, play_opening_audio=play_opening_audio) and receipt:
             record_playback(receipt)
     except Exception as e:
         logger.error("Error in process_with_llm: %s", e)
@@ -177,12 +180,14 @@ def _safe_print(text: str) -> None:
         print(text.encode(encoding, errors="replace").decode(encoding))
 
 
-def _display_and_speak(content: str, receipt: Optional[Dict] = None) -> bool:
+def _display_and_speak(
+    content: str, receipt: Optional[Dict] = None, *, play_opening_audio: bool = False
+) -> bool:
     """Display LLM content to stdout and synthesise audio if enabled."""
     print(f"\n{'=' * 20} LLM Analysis {'=' * 20}\n")
     _safe_print(content)
     print(f"\n{'=' * 54}\n")
-    return speak_text(content, receipt)
+    return speak_text(content, receipt, play_opening_audio=play_opening_audio)
 
 
 def _llm_google(

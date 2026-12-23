@@ -68,7 +68,9 @@ def prepare_text_for_speech(text: str) -> str:
     return apply_respellings(sanitize_for_tts(text, language), language=language)
 
 
-def speak_text(text: str, receipt: Optional[Dict] = None) -> bool:
+def speak_text(
+    text: str, receipt: Optional[Dict] = None, *, play_opening_audio: bool = False
+) -> bool:
     """Synthesize the script and report whether it finished playing now."""
     if not config.get("play_audio", False):
         return False
@@ -81,7 +83,7 @@ def speak_text(text: str, receipt: Optional[Dict] = None) -> bool:
         if not _synthesize_audio(text, filename, mode):
             return False
         if not should_buffer:
-            return play_and_delete(filename)
+            return play_and_delete(filename, play_opening_audio=play_opening_audio)
         _publish_buffer(Path(filename), ext, receipt)
         return False
     finally:
@@ -678,24 +680,35 @@ def _ensure_mixer() -> None:
         _mixer_initialized = True
 
 
-def _play_audio_file(file_path: str) -> None:
-    """
-    Core audio playback logic using pygame.
-    Designed to run in a thread.
-
-    Args:
-        file_path: Path to the audio file to play
-    """
+def _play_audio_file_locked(file_path: str) -> None:
+    """Play a file to completion. The caller must hold the playback lock."""
     logger.info("Playing audio: %s", file_path)
-    with _playback_lock:
-        _ensure_mixer()
-        pygame.mixer.music.load(file_path)
-        try:
-            pygame.mixer.music.play()
-            while pygame.mixer.music.get_busy():
-                time.sleep(AUDIO_POLL_INTERVAL)
-        finally:
-            pygame.mixer.music.unload()
+    _ensure_mixer()
+    pygame.mixer.music.load(file_path)
+    try:
+        pygame.mixer.music.play()
+        while pygame.mixer.music.get_busy():
+            time.sleep(AUDIO_POLL_INTERVAL)
+    finally:
+        pygame.mixer.music.unload()
+
+
+def _play_opening_audio_locked() -> None:
+    """Try the configured intro without preventing the commentary on failure."""
+    try:
+        opening_path = config.get("opening_audio_path")
+        if not opening_path:
+            logger.info("No opening_audio_path configured. Skipping opening audio.")
+            return
+
+        audio_file = get_project_root() / opening_path
+        if not audio_file.is_file():
+            logger.warning("Opening audio file not found: %s", audio_file)
+            return
+
+        _play_audio_file_locked(str(audio_file))
+    except Exception as e:
+        logger.warning("Error playing opening audio: %s", e)
 
 
 def play_audio(file_path: str) -> None:
@@ -707,23 +720,22 @@ def play_audio(file_path: str) -> None:
         file_path: Path to the audio file to play
     """
     try:
-        _play_audio_file(file_path)
+        with _playback_lock:
+            _play_audio_file_locked(file_path)
     except ImportError:
         logger.error("pygame is not installed.")
     except Exception as e:
         logger.error("Error playing audio: %s", e)
 
 
-def play_and_delete(file_path: str) -> bool:
-    """
-    Plays the audio file using pygame and deletes it afterwards.
-    Designed to run in a thread.
-
-    Args:
-        file_path: Path to the audio file to play
-    """
+def play_and_delete(file_path: str, *, play_opening_audio: bool = False) -> bool:
+    """Play a ready commentary (optionally with its intro), then delete it."""
     try:
-        _play_audio_file(file_path)
+        # Keep the intro and commentary together even with concurrent requests.
+        with _playback_lock:
+            if play_opening_audio:
+                _play_opening_audio_locked()
+            _play_audio_file_locked(file_path)
         _delete_file(file_path)
         return True
     except ImportError:

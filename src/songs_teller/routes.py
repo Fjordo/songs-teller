@@ -22,7 +22,7 @@ from songs_teller.llm import (
     record_playback,
 )
 from songs_teller.music_facts import music_facts
-from songs_teller.tts import play_and_delete, play_audio, take_buffered_audio
+from songs_teller.tts import play_and_delete, take_buffered_audio
 from songs_teller.utils import get_project_root
 
 logger = logging.getLogger(__name__)
@@ -212,13 +212,13 @@ def register_routes(app: Flask) -> None:
             if config.get("save_session", False):
                 _save_session_to_file(songs_snapshot)
 
-            _handle_buffered_audio()
-
-            if play_opening_audio:
-                threading.Thread(target=_play_opening_audio, daemon=True).start()
+            _handle_buffered_audio(play_opening_audio)
 
             _last_llm_thread = threading.Thread(
-                target=process_with_llm, args=(songs_snapshot,), daemon=True
+                target=process_with_llm,
+                args=(songs_snapshot,),
+                kwargs={"play_opening_audio": play_opening_audio},
+                daemon=True,
             )
             _last_llm_thread.start()
 
@@ -301,15 +301,17 @@ def register_routes(app: Flask) -> None:
             return jsonify({"status": "error", "message": "Internal server error"}), 500
 
 
-def _handle_buffered_audio() -> None:
+def _handle_buffered_audio(play_opening_audio: bool) -> None:
     """Play the previously buffered commentary audio if one exists."""
     buffered = take_buffered_audio()
     if buffered:
-        threading.Thread(target=_play_buffered_audio, args=buffered, daemon=True).start()
+        threading.Thread(
+            target=_play_buffered_audio, args=(*buffered, play_opening_audio), daemon=True
+        ).start()
 
 
-def _play_buffered_audio(filename: str, receipt: Dict) -> None:
-    if play_and_delete(filename):
+def _play_buffered_audio(filename: str, receipt: Dict, play_opening_audio: bool) -> None:
+    if play_and_delete(filename, play_opening_audio=play_opening_audio):
         record_playback(receipt)
 
 
@@ -329,27 +331,3 @@ def _save_session_to_file(songs: List[Dict]) -> None:
         logger.info("Session saved to: %s", filename)
     except Exception as e:
         logger.warning("Error saving session to file: %s", e)
-
-
-def _play_opening_audio() -> None:
-    """Play the opening audio file. Path is resolved relative to the project root."""
-    try:
-        if not config.get("play_audio", False):
-            return
-
-        opening_audio_path = config.get("opening_audio_path")
-        if not opening_audio_path:
-            logger.info("No opening_audio_path configured. Skipping opening audio.")
-            return
-
-        audio_file = (get_project_root() / opening_audio_path).resolve()
-
-        if not audio_file.exists():
-            logger.warning("Opening audio file not found: %s", audio_file)
-            return
-
-        logger.info("Playing opening audio from: %s", audio_file)
-        play_audio(str(audio_file))
-
-    except Exception as e:
-        logger.warning("Error playing opening audio: %s", e)
